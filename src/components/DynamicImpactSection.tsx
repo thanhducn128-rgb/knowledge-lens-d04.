@@ -20,7 +20,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
 
   const summary = useMemo(() => computeImpactSummary(studies), [studies]);
 
-  // Lọc bỏ hoàn toàn các bài báo không đủ dữ liệu định lượng khỏi biểu đồ
+  // Chỉ giữ lại các nghiên cứu có đủ số liệu phần trăm (%) và thời gian bay để vẽ biểu đồ
   const chartableStudies = useMemo(
     () =>
       studies.filter(
@@ -72,8 +72,8 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
           </h2>
           <p className="text-xs text-slate-600 mt-0.5">
             {audienceMode === 'general'
-              ? 'Chỉ hiển thị các nghiên cứu đã kiểm chứng đủ số liệu định lượng (% thay đổi FLT vs GC).'
-              : 'Phân tích định lượng biến thiên FLT vs GC (đã loại bỏ các bộ dữ liệu chưa đủ chỉ số phần trăm).'}
+              ? 'Đồng bộ theo các nghiên cứu bạn đã chọn trong bảng Đối chiếu (tự động ẩn các bài chưa đủ số liệu %).'
+              : 'Phân tích định lượng biến thiên FLT vs GC theo danh sách Đối chiếu đang chọn (đã loại bỏ bộ dữ liệu thiếu số liệu %).'}
           </p>
         </div>
 
@@ -112,7 +112,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
 
       {studies.length === 0 ? (
         <p className="text-xs text-slate-500 py-8 text-center">
-          Chưa có dữ liệu để vẽ biểu đồ động. Hãy chọn lại bộ lọc ở Corpus Explorer.
+          Chưa có nghiên cứu nào trong bảng Đối chiếu. Hãy chọn thêm bài báo ở mục Đối chiếu phía trên để vẽ biểu đồ.
         </p>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -121,7 +121,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">
                 {chartMetric === 'effect'
-                  ? `Mức thay đổi sinh học theo từng nghiên cứu (${chartableStudies.length} bài đủ số liệu)`
+                  ? `Mức thay đổi sinh học (${chartableStudies.length}/${studies.length} bài đang chọn có đủ số liệu)`
                   : 'Ảnh hưởng theo số ngày ở ngoài không gian (%)'}
               </h3>
               <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
@@ -152,7 +152,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
 
             {chartableStudies.length === 0 ? (
               <div className="py-12 px-4 text-center border border-dashed border-slate-300 rounded-lg bg-white text-xs text-slate-600">
-                Nhóm lọc hiện tại không có bài báo nào đủ số liệu phần trăm (%) định lượng để vẽ biểu đồ.
+                Các nghiên cứu đang chọn trong bảng Đối chiếu hiện chưa đủ số liệu phần trăm (%) định lượng để vẽ biểu đồ.
               </div>
             ) : chartMetric === 'effect' ? (
               <div className="overflow-x-auto">
@@ -160,7 +160,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                   viewBox="0 0 640 240"
                   className="w-full h-auto min-w-[480px]"
                   role="img"
-                  aria-label="Biểu đồ cột động mức biến thiên phần trăm của các nghiên cứu NASA đủ dữ liệu"
+                  aria-label="Biểu đồ cột động mức biến thiên phần trăm của các nghiên cứu đang đối chiếu"
                 >
                   <line x1={48} y1={145} x2={624} y2={145} stroke="#94A3B8" strokeWidth={1} />
                   <text x={42} y={149} textAnchor="end" fontSize="10" fill="#64748B" fontFamily="JetBrains Mono, monospace">
@@ -354,7 +354,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                 Hồ sơ Tác động Đa chiều ({activeStudy?.id ?? 'Corpus'})
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                So sánh {activeStudy?.id} (xanh ngọc) với trung bình nhóm lọc (nét đứt)
+                Đánh giá mức độ ứng dụng thực tiễn của {activeStudy?.id}
               </p>
             </div>
 
@@ -413,17 +413,6 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                   );
                 })}
 
-                {/* Corpus average polygon */}
-                <polygon
-                  points={getPolygonPoints(summary.avgScores)}
-                  fill="#64748B"
-                  fillOpacity={0.1}
-                  stroke="#64748B"
-                  strokeWidth={1.5}
-                  strokeDasharray="4 3"
-                />
-
-                {/* Selected study polygon */}
                 {activeStudy && (
                   <polygon
                     points={getPolygonPoints(activeStudy.impactScores)}

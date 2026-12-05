@@ -1,277 +1,298 @@
-import { useMemo, useState } from 'react';
-import { BookOpen, Search, Users, Microscope } from 'lucide-react';
-import { AiAssistant } from './components/AiAssistant';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AudienceMode,
+  CONDITION_OPTIONS,
+  NASA_STUDIES,
+  ORGANISM_OPTIONS,
+  TISSUE_OPTIONS,
+} from './data/nasaStudies';
+import { filterStudies } from './utils/knowledgeEngine';
 import { CorpusExplorer } from './components/CorpusExplorer';
 import { DistributionChartsSection } from './components/DistributionChartsSection';
-import { DynamicImpactSection } from './components/DynamicImpactSection';
-import { EvidenceComparison } from './components/EvidenceComparison';
 import { EvidenceMap } from './components/EvidenceMap';
+import { EvidenceComparison } from './components/EvidenceComparison';
 import { EvidenceTrace } from './components/EvidenceTrace';
-import { AudienceMode, NASA_STUDIES } from './data/nasaStudies';
-import { filterStudies, StudyFilter } from './utils/knowledgeEngine';
+import { AiAssistant } from './components/AiAssistant';
+import { DynamicImpactSection } from './components/DynamicImpactSection';
 
-const DEFAULT_FILTER: StudyFilter = {
-  organism: 'Mus musculus',
-  tissue: 'Liver (Gan)',
-  condition: 'FLT vs GC',
-  query: '',
-};
-
-const DEFAULT_COMPARED_IDS = ['OSD-47', 'OSD-48', 'OSD-137'];
-
-export default function App() {
-  const [filter, setFilter] = useState<StudyFilter>(DEFAULT_FILTER);
-  const [audienceMode, setAudienceMode] = useState<AudienceMode>('researcher');
-  const [selectedStudyId, setSelectedStudyId] = useState<string>('OSD-48');
-  const [comparedIds, setComparedIds] = useState<string[]>(DEFAULT_COMPARED_IDS);
+export function App() {
+  const [organism, setOrganism] = useState<string>('Mus musculus');
+  const [tissue, setTissue] = useState<string>('ALL');
+  const [condition, setCondition] = useState<string>('FLT vs GC');
+  const [query, setQuery] = useState<string>('');
+  const [audienceMode, setAudienceMode] = useState<AudienceMode>('general');
 
   const filteredStudies = useMemo(
-    () => filterStudies(NASA_STUDIES, filter),
-    [filter]
+    () => filterStudies(NASA_STUDIES, { organism, tissue, condition, query }),
+    [organism, tissue, condition, query]
   );
 
-  const activeStudy = useMemo(() => {
-    const inFiltered = filteredStudies.find((s) => s.id === selectedStudyId);
-    if (inFiltered) return inFiltered;
-    return filteredStudies[0];
+  const [selectedStudyId, setSelectedStudyId] = useState<string>('OSD-47');
+  const [comparisonIds, setComparisonIds] = useState<string[]>([
+    'OSD-47',
+    'OSD-48',
+    'OSD-137',
+  ]);
+
+  // Khi đổi Sinh vật, kiểm tra nếu Cơ quan hiện tại không có dữ liệu của sinh vật đó thì tự chuyển về 'ALL'
+  useEffect(() => {
+    const studiesForOrg = NASA_STUDIES.filter((s) => s.organism === organism);
+    if (tissue !== 'ALL' && !studiesForOrg.some((s) => s.tissue === tissue)) {
+      setTissue('ALL');
+    }
+  }, [organism, tissue]);
+
+  useEffect(() => {
+    if (filteredStudies.length === 0) return;
+    if (!filteredStudies.some((s) => s.id === selectedStudyId)) {
+      setSelectedStudyId(filteredStudies[0].id);
+    }
   }, [filteredStudies, selectedStudyId]);
 
-  const effectiveSelectedId = activeStudy?.id ?? '';
+  const selectedStudy = useMemo(
+    () =>
+      filteredStudies.find((s) => s.id === selectedStudyId) ??
+      NASA_STUDIES.find((s) => s.id === selectedStudyId) ??
+      filteredStudies[0],
+    [filteredStudies, selectedStudyId]
+  );
 
-  const handleFilterChange = (nextFilter: StudyFilter) => {
-    setFilter(nextFilter);
-    const nextMatched = filterStudies(NASA_STUDIES, nextFilter);
-    if (nextMatched.length > 0 && !nextMatched.some((s) => s.id === selectedStudyId)) {
-      setSelectedStudyId(nextMatched[0].id);
-    }
-    const nextCompared = nextMatched.slice(0, 3).map((s) => s.id);
-    if (nextCompared.length > 0) {
-      setComparedIds(nextCompared);
-    }
-  };
+  // Chỉ giữ lại các nghiên cứu đối chiếu thuộc nhóm đang lọc
+  const validComparisonIds = useMemo(
+    () =>
+      comparisonIds.filter((id) => filteredStudies.some((s) => s.id === id)),
+    [comparisonIds, filteredStudies]
+  );
 
-  const handleReset = () => {
-    setFilter(DEFAULT_FILTER);
-    setSelectedStudyId('OSD-48');
-    setComparedIds(DEFAULT_COMPARED_IDS);
-  };
+  // Danh sách thực tế các nghiên cứu đang được đưa vào bảng đối chiếu (đồng bộ sang Biểu đồ động)
+  const comparedStudies = useMemo(
+    () =>
+      validComparisonIds
+        .map((id) => filteredStudies.find((s) => s.id === id))
+        .filter((s): s is (typeof filteredStudies)[number] => Boolean(s)),
+    [validComparisonIds, filteredStudies]
+  );
 
-  const handleSelectStudy = (id: string) => {
-    const existsInAll = NASA_STUDIES.find((s) => s.id === id);
-    if (!existsInAll) return;
-
-    const inCurrent = filteredStudies.some((s) => s.id === id);
-    if (!inCurrent) {
-      setFilter({
-        organism: existsInAll.organism,
-        tissue: existsInAll.tissue,
-        condition: existsInAll.condition,
-        query: '',
-      });
-    }
-    setSelectedStudyId(id);
-  };
-
-  const handleToggleCompare = (id: string) => {
-    setComparedIds((prev) => {
+  const handleToggleComparison = (id: string) => {
+    setComparisonIds((prev) => {
       if (prev.includes(id)) {
-        return prev.length > 1 ? prev.filter((item) => item !== id) : prev;
-      }
-      if (prev.length >= 4) {
-        return [...prev.slice(1), id];
+        return prev.filter((item) => item !== id);
       }
       return [...prev, id];
     });
   };
 
-  return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Top Bar Contract: 3 clean single-row zones */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
-          <a
-            href="#top"
-            className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
-          >
-            <Search className="w-5 h-5 text-teal-700" aria-hidden="true" />
-            <span>Knowledge Lens</span>
-          </a>
+  const handleAddAllComparison = () => {
+    setComparisonIds(filteredStudies.map((s) => s.id));
+  };
 
-          <nav
-            aria-label="Điều hướng chính"
-            className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600"
-          >
-            <a
-              href="#distribution-charts"
-              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+  const handleClearComparison = () => {
+    setComparisonIds([]);
+  };
+
+  const handleResetFilters = () => {
+    setOrganism('Mus musculus');
+    setTissue('ALL');
+    setCondition('FLT vs GC');
+    setQuery('');
+  };
+
+  const handleQuickPreset = (preset: {
+    organism: string;
+    tissue: string;
+    condition: string;
+    query?: string;
+  }) => {
+    setOrganism(preset.organism);
+    setTissue(preset.tissue);
+    setCondition(preset.condition);
+    setQuery(preset.query ?? '');
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
+      {/* Top Navbar */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs border-b border-slate-200">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <svg
+              className="w-6 h-6 text-[#0B1E3B] shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              aria-hidden="true"
             >
+              <circle cx="11" cy="11" r="7" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <span className="font-bold text-base sm:text-lg tracking-tight text-[#0B1E3B] truncate">
+              Knowledge Lens
+            </span>
+          </div>
+
+          <nav aria-label="Điều hướng chính" className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+            <a href="#distribution-charts" className="hover:text-[#0B1E3B] transition-colors whitespace-nowrap">
               Thống kê phân bố
             </a>
-            <a
-              href="#evidence-map"
-              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
-            >
+            <a href="#evidence-map" className="hover:text-[#0B1E3B] transition-colors whitespace-nowrap">
               Đồ thị tri thức
             </a>
-            <a
-              href="#evidence-comparison"
-              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
-            >
+            <a href="#evidence-comparison" className="hover:text-[#0B1E3B] transition-colors whitespace-nowrap">
               Đối chiếu
             </a>
-            <a
-              href="#dynamic-impact"
-              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
-            >
+            <a href="#dynamic-impact" className="hover:text-[#0B1E3B] transition-colors whitespace-nowrap">
               Biểu đồ động
             </a>
-            <a
-              href="#ai-assistant"
-              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
-            >
+            <a href="#ai-assistant" className="hover:text-[#0B1E3B] transition-colors whitespace-nowrap">
               Trợ lý AI
             </a>
           </nav>
 
-          <a
-            href="https://osdr.nasa.gov/bio/repo/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Kho dữ liệu OSDR</span>
-          </a>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="https://osdr.nasa.gov/bio/repo/search?q=&data_source=cgene,alsda&data_type=study"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1E3B] hover:bg-slate-800 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+              Kho dữ liệu OSDR
+            </a>
+          </div>
         </div>
       </header>
 
-      {/* Workspace Sub-ribbon: Title & Audience Mode Switcher */}
-      <div id="top" className="bg-white border-b border-slate-200">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      {/* Main Content */}
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 flex flex-col gap-5">
+        {/* Page Title & Audience Mode Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-base sm:text-lg font-bold text-slate-950">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
               Hệ thống Tổng hợp Tri thức Sinh học Không gian (D04)
             </h1>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
               Nguồn NASA OSDR · NSLSL · Space Biosciences — Kết nối chứng cứ thí nghiệm với ứng dụng đời sống
             </p>
           </div>
 
-          <div
-            role="group"
-            aria-label="Chế độ hiển thị theo đối tượng người dùng"
-            className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
-          >
+          <div className="flex items-center gap-1.5 p-1 bg-white border border-slate-200 rounded-xl shadow-2xs">
             <button
               type="button"
               onClick={() => setAudienceMode('general')}
-              aria-pressed={audienceMode === 'general'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 audienceMode === 'general'
-                  ? 'bg-white text-teal-800 shadow-xs'
+                  ? 'bg-teal-700 text-white'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Users className="w-3.5 h-3.5" aria-hidden="true" />
               Phổ thông · Đời sống
             </button>
             <button
               type="button"
               onClick={() => setAudienceMode('researcher')}
-              aria-pressed={audienceMode === 'researcher'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 audienceMode === 'researcher'
-                  ? 'bg-white text-slate-950 shadow-xs'
+                  ? 'bg-[#0B1E3B] text-white'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Microscope className="w-3.5 h-3.5" aria-hidden="true" />
               Nghiên cứu · Chuyên sâu
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Main Knowledge Workbench */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 flex flex-col gap-5">
-        {/* Top Row: 1. Corpus Explorer (Left 3 cols) + Thống kê Phân bố Nhóm Nghiên cứu Đang Lọc (Right 9 cols) */}
+        {/* Row 1: Corpus Explorer (Left) + Distribution Donut Charts (Right) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <div className="lg:col-span-3">
             <CorpusExplorer
-              filter={filter}
-              onFilterChange={handleFilterChange}
-              matchedCount={filteredStudies.length}
-              audienceMode={audienceMode}
-              onReset={handleReset}
+              organism={organism}
+              tissue={tissue}
+              condition={condition}
+              query={query}
+              onOrganismChange={setOrganism}
+              onTissueChange={setTissue}
+              onConditionChange={setCondition}
+              onQueryChange={setQuery}
+              onReset={handleResetFilters}
+              onQuickPreset={handleQuickPreset}
+              matchCount={filteredStudies.length}
+              organismOptions={ORGANISM_OPTIONS}
+              tissueOptions={TISSUE_OPTIONS}
+              conditionOptions={CONDITION_OPTIONS}
             />
           </div>
 
           <div id="distribution-charts" className="lg:col-span-9">
             <DistributionChartsSection
               studies={filteredStudies}
-              selectedStudyId={effectiveSelectedId}
-              onSelectStudy={handleSelectStudy}
+              selectedStudyId={selectedStudy?.id ?? ''}
+              onSelectStudy={setSelectedStudyId}
             />
           </div>
         </div>
 
-        {/* Second Row: Evidence Map + Comparison (Left 8 cols) & Evidence Trace + AI Assistant (Right 4 cols) */}
+        {/* Row 2: Interactive Knowledge Graph & Evidence Map */}
+        <div id="evidence-map">
+          <EvidenceMap
+            studies={filteredStudies}
+            filter={{ organism, tissue, condition, query }}
+            selectedStudyId={selectedStudy?.id ?? ''}
+            onSelectStudy={setSelectedStudyId}
+          />
+        </div>
+
+        {/* Row 3: Comparison Table + Trace + AI Assistant */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-8 flex flex-col gap-5">
-            <EvidenceMap
-              studies={filteredStudies}
-              filter={filter}
-              selectedStudyId={effectiveSelectedId}
-              onSelectStudy={handleSelectStudy}
-              audienceMode={audienceMode}
-              onResetFilters={handleReset}
-            />
-            <EvidenceComparison
-              studies={filteredStudies}
-              comparedIds={comparedIds}
-              selectedStudyId={effectiveSelectedId}
-              onSelectStudy={handleSelectStudy}
-              onToggleCompare={handleToggleCompare}
-              audienceMode={audienceMode}
-            />
+          <div className="lg:col-span-7 flex flex-col gap-5">
+            <div id="evidence-comparison">
+              <EvidenceComparison
+                studies={filteredStudies}
+                comparisonIds={validComparisonIds}
+                selectedStudy={selectedStudy}
+                onToggleComparison={handleToggleComparison}
+                onAddAllComparison={handleAddAllComparison}
+                onClearComparison={handleClearComparison}
+                onSelectStudy={setSelectedStudyId}
+              />
+            </div>
+
+            <EvidenceTrace study={selectedStudy} audienceMode={audienceMode} />
           </div>
 
-          <div className="lg:col-span-4 flex flex-col gap-5">
-            <EvidenceTrace
-              study={activeStudy}
-              audienceMode={audienceMode}
-              isCompared={comparedIds.includes(effectiveSelectedId)}
-              onToggleCompare={handleToggleCompare}
-            />
+          <div id="ai-assistant" className="lg:col-span-5 lg:sticky lg:top-20">
             <AiAssistant
               studies={filteredStudies}
-              activeStudy={activeStudy}
+              selectedStudy={selectedStudy}
               audienceMode={audienceMode}
-              onSelectStudy={handleSelectStudy}
             />
           </div>
         </div>
 
-        {/* Dynamic Result & Impact Visualization Band */}
+        {/* Row 4: Dynamic Charts & Practical Impact (Synced with Compared Studies) */}
         <DynamicImpactSection
-          studies={filteredStudies}
-          selectedStudy={activeStudy}
-          onSelectStudy={handleSelectStudy}
+          studies={comparedStudies}
+          selectedStudy={selectedStudy}
+          onSelectStudy={setSelectedStudyId}
           audienceMode={audienceMode}
         />
       </main>
 
-      {/* Footer with bottom-right group attribution */}
-      <footer className="bg-white border-t border-slate-200 mt-4">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+      {/* Footer */}
+      <footer className="border-t border-slate-200 bg-white mt-8">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span>
-            Dữ liệu tham chiếu: NASA Open Science Data Repository (OSDR) · NASA Space Life Sciences Library
+            Knowledge Lens — Space Biology Knowledge Engine (Chủ đề D04 · NASA Space Apps Challenge)
           </span>
-          <span className="ml-auto text-right font-medium text-slate-600">
-            sản phẩm của nhóm 7 SAE 1 UET
+          <span>
+            Dữ liệu tham chiếu công khai từ NASA Open Science Data Repository (OSDR) &amp; NSLSL
           </span>
         </div>
       </footer>
     </div>
   );
 }
+
+export default App;

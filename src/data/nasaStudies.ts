@@ -683,7 +683,6 @@ export const NASA_STUDIES: NasaStudy[] = [
 ];
 
 export const ORGANISM_OPTIONS = [
-  { value: 'ALL', label: 'Tất cả sinh vật' },
   { value: 'Mus musculus', label: 'Mus musculus (Chuột)' },
   { value: 'Homo sapiens', label: 'Homo sapiens (Con người)' },
   { value: 'Arabidopsis thaliana', label: 'Arabidopsis thaliana (Thực vật)' },
