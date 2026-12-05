@@ -20,7 +20,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
 
   const summary = useMemo(() => computeImpactSummary(studies), [studies]);
 
-  // Chỉ giữ lại các nghiên cứu có đủ số liệu phần trăm (%) và thời gian bay để vẽ biểu đồ
+  // Chỉ giữ lại các bài báo có đủ dữ liệu định lượng phần trăm (%) để vẽ lên biểu đồ
   const chartableStudies = useMemo(
     () =>
       studies.filter(
@@ -30,7 +30,19 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
     [studies]
   );
 
-  const activeStudy = selectedStudy ?? chartableStudies[0] ?? studies[0];
+  // Danh sách các bài đang có trong bảng đối chiếu nhưng KHÔNG đủ dữ liệu định lượng nên bị ẩn khỏi biểu đồ
+  const hiddenInsufficientStudies = useMemo(
+    () => studies.filter((s) => !s.hasQuantData || s.fltChangePct === null),
+    [studies]
+  );
+
+  const activeStudy =
+    (selectedStudy && chartableStudies.some((s) => s.id === selectedStudy.id)
+      ? selectedStudy
+      : chartableStudies[0]) ??
+    selectedStudy ??
+    studies[0];
+
   const maxAbsScale = useMemo(() => {
     const vals = chartableStudies.map((s) => Math.abs(s.fltChangePct));
     return Math.max(100, ...vals);
@@ -72,8 +84,8 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
           </h2>
           <p className="text-xs text-slate-600 mt-0.5">
             {audienceMode === 'general'
-              ? 'Đồng bộ theo các nghiên cứu bạn đã chọn trong bảng Đối chiếu (tự động ẩn các bài chưa đủ số liệu %).'
-              : 'Phân tích định lượng biến thiên FLT vs GC theo danh sách Đối chiếu đang chọn (đã loại bỏ bộ dữ liệu thiếu số liệu %).'}
+              ? 'Tự động cập nhật theo các bài đã chọn ở bảng Đối chiếu phía trên (ẩn các bài chưa đủ dữ liệu định lượng %).'
+              : 'Phân tích định lượng FLT vs GC theo danh sách Đối chiếu đang chọn (tự động loại bỏ các bài "Dữ liệu không đủ" khỏi đồ thị).'}
           </p>
         </div>
 
@@ -110,9 +122,22 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
         </div>
       </div>
 
+      {hiddenInsufficientStudies.length > 0 && (
+        <div className="px-3.5 py-2.5 rounded-lg bg-amber-50/80 border border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            <strong>Đã ẩn khỏi đồ thị ({hiddenInsufficientStudies.length} bài):</strong>{' '}
+            {hiddenInsufficientStudies.map((s) => s.id).join(', ')} — do{' '}
+            <span className="underline">Dữ liệu không đủ</span> chỉ số định lượng phần trăm (%).
+          </span>
+          <span className="font-mono text-[11px] text-amber-800">
+            Hiển thị trên đồ thị: {chartableStudies.length}/{studies.length} bài chọn đối chiếu
+          </span>
+        </div>
+      )}
+
       {studies.length === 0 ? (
         <p className="text-xs text-slate-500 py-8 text-center">
-          Chưa có nghiên cứu nào trong bảng Đối chiếu. Hãy chọn thêm bài báo ở mục Đối chiếu phía trên để vẽ biểu đồ.
+          Bảng Đối chiếu phía trên đang trống. Hãy chọn ít nhất 1 nghiên cứu vào bảng Đối chiếu để vẽ biểu đồ động.
         </p>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -121,7 +146,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">
                 {chartMetric === 'effect'
-                  ? `Mức thay đổi sinh học (${chartableStudies.length}/${studies.length} bài đang chọn có đủ số liệu)`
+                  ? `Mức thay đổi sinh học theo từng nghiên cứu (${chartableStudies.length} bài đủ dữ liệu)`
                   : 'Ảnh hưởng theo số ngày ở ngoài không gian (%)'}
               </h3>
               <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
@@ -152,40 +177,40 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
 
             {chartableStudies.length === 0 ? (
               <div className="py-12 px-4 text-center border border-dashed border-slate-300 rounded-lg bg-white text-xs text-slate-600">
-                Các nghiên cứu đang chọn trong bảng Đối chiếu hiện chưa đủ số liệu phần trăm (%) định lượng để vẽ biểu đồ.
+                Các nghiên cứu bạn đang chọn trong bảng Đối chiếu đều thuộc nhóm <strong>Dữ liệu không đủ</strong> chỉ số phần trăm (%) nên không hiển thị cột trên đồ thị này. Hãy chọn thêm <strong>OSD-47, OSD-48 hoặc OSD-137</strong> để xem biểu đồ định lượng.
               </div>
             ) : chartMetric === 'effect' ? (
               <div className="overflow-x-auto">
                 <svg
-                  viewBox="0 0 640 240"
+                  viewBox="0 0 640 255"
                   className="w-full h-auto min-w-[480px]"
                   role="img"
-                  aria-label="Biểu đồ cột động mức biến thiên phần trăm của các nghiên cứu đang đối chiếu"
+                  aria-label="Biểu đồ cột động mức biến thiên phần trăm của các nghiên cứu đủ dữ liệu"
                 >
-                  <line x1={48} y1={145} x2={624} y2={145} stroke="#94A3B8" strokeWidth={1} />
-                  <text x={42} y={149} textAnchor="end" fontSize="10" fill="#64748B" fontFamily="JetBrains Mono, monospace">
+                  <line x1={52} y1={160} x2={624} y2={160} stroke="#94A3B8" strokeWidth={1} />
+                  <text x={46} y={164} textAnchor="end" fontSize="10" fill="#64748B" fontFamily="JetBrains Mono, monospace">
                     0%
                   </text>
-                  <line x1={48} y1={30} x2={624} y2={30} stroke="#E2E8F0" strokeDasharray="3 3" />
-                  <text x={42} y={34} textAnchor="end" fontSize="10" fill="#64748B" fontFamily="JetBrains Mono, monospace">
+                  <line x1={52} y1={35} x2={624} y2={35} stroke="#E2E8F0" strokeDasharray="3 3" />
+                  <text x={46} y={39} textAnchor="end" fontSize="10" fill="#64748B" fontFamily="JetBrains Mono, monospace">
                     +{maxAbsScale}%
                   </text>
-                  <line x1={48} y1={210} x2={624} y2={210} stroke="#E2E8F0" strokeDasharray="3 3" />
-                  <text x={42} y={214} textAnchor="end" fontSize="10" fill="#64748B" fontFamily="JetBrains Mono, monospace">
+                  <line x1={52} y1={222} x2={624} y2={222} stroke="#E2E8F0" strokeDasharray="3 3" />
+                  <text x={46} y={226} textAnchor="end" fontSize="10" fill="#64748B" fontFamily="JetBrains Mono, monospace">
                     -{Math.round(maxAbsScale / 2)}%
                   </text>
 
                   {chartableStudies.map((s, idx) => {
                     const count = chartableStudies.length;
                     const slotW = 540 / Math.max(count, 1);
-                    const barW = Math.min(54, slotW * 0.45);
-                    const x = 64 + idx * slotW + (slotW - barW) / 2;
+                    const barW = Math.min(58, slotW * 0.45);
+                    const x = 68 + idx * slotW + (slotW - barW) / 2;
                     const clamped = Math.max(-maxAbsScale / 2, Math.min(maxAbsScale, s.fltChangePct));
                     const barH =
                       clamped >= 0
-                        ? Math.max(10, (clamped / maxAbsScale) * 110)
-                        : Math.max(10, (Math.abs(clamped) / (maxAbsScale / 2)) * 60);
-                    const y = clamped >= 0 ? 145 - barH : 145;
+                        ? Math.max(10, (clamped / maxAbsScale) * 118)
+                        : Math.max(10, (Math.abs(clamped) / (maxAbsScale / 2)) * 58);
+                    const y = clamped >= 0 ? 160 - barH : 160;
                     const isSelected = s.id === activeStudy?.id;
                     const isHovered = s.id === hoveredId;
 
@@ -214,14 +239,14 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                           height={barH}
                           rx={4}
                           fill={fill}
-                          fillOpacity={isSelected || isHovered ? 1 : 0.82}
+                          fillOpacity={isSelected || isHovered ? 1 : 0.85}
                           stroke={isSelected ? '#0B1E3B' : 'none'}
                           strokeWidth={isSelected ? 2 : 0}
                           className="transition-all duration-300"
                         />
                         <text
                           x={x + barW / 2}
-                          y={clamped >= 0 ? y - 6 : y + barH + 13}
+                          y={clamped >= 0 ? y - 7 : y + barH + 13}
                           textAnchor="middle"
                           fontSize="10.5"
                           fontFamily="JetBrains Mono, monospace"
@@ -233,7 +258,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                         </text>
                         <text
                           x={x + barW / 2}
-                          y={232}
+                          y={245}
                           textAnchor="middle"
                           fontSize="10.5"
                           fontFamily="JetBrains Mono, monospace"
@@ -250,34 +275,34 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
             ) : (
               <div className="overflow-x-auto">
                 <svg
-                  viewBox="0 0 640 240"
+                  viewBox="0 0 640 255"
                   className="w-full h-auto min-w-[480px]"
                   role="img"
                   aria-label="Biểu đồ phân tán thời gian bay và độ lớn tác động"
                 >
-                  <line x1={48} y1={205} x2={616} y2={205} stroke="#94A3B8" strokeWidth={1} />
-                  <line x1={48} y1={22} x2={48} y2={205} stroke="#94A3B8" strokeWidth={1} />
-                  <text x={330} y={232} textAnchor="middle" fontSize="10" fill="#475569">
+                  <line x1={52} y1={215} x2={616} y2={215} stroke="#94A3B8" strokeWidth={1} />
+                  <line x1={52} y1={28} x2={52} y2={215} stroke="#94A3B8" strokeWidth={1} />
+                  <text x={334} y={245} textAnchor="middle" fontSize="10" fill="#475569">
                     Số ngày ở ngoài không gian
                   </text>
                   <text
                     x={16}
-                    y={114}
+                    y={120}
                     textAnchor="middle"
                     fontSize="10"
                     fill="#475569"
-                    transform="rotate(-90 16 114)"
+                    transform="rotate(-90 16 120)"
                   >
                     Mức thay đổi (%)
                   </text>
 
                   {[0.25, 0.5, 0.75, 1].map((ratio) => {
                     const val = Math.round(maxAbsScale * ratio);
-                    const y = 205 - ratio * 170;
+                    const y = 215 - ratio * 175;
                     return (
                       <g key={val}>
-                        <line x1={48} y1={y} x2={616} y2={y} stroke="#E2E8F0" strokeDasharray="3 3" />
-                        <text x={42} y={y + 3} textAnchor="end" fontSize="9.5" fill="#64748B" fontFamily="JetBrains Mono, monospace">
+                        <line x1={52} y1={y} x2={616} y2={y} stroke="#E2E8F0" strokeDasharray="3 3" />
+                        <text x={46} y={y + 3} textAnchor="end" fontSize="9.5" fill="#64748B" fontFamily="JetBrains Mono, monospace">
                           {val}%
                         </text>
                       </g>
@@ -286,8 +311,8 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
 
                   {chartableStudies.map((s) => {
                     const maxDays = Math.max(50, ...chartableStudies.map((d) => d.durationNumeric));
-                    const x = 64 + (s.durationNumeric / maxDays) * 525;
-                    const y = 205 - (Math.abs(s.fltChangePct) / maxAbsScale) * 170;
+                    const x = 68 + (s.durationNumeric / maxDays) * 520;
+                    const y = 215 - (Math.abs(s.fltChangePct) / maxAbsScale) * 175;
                     const isSelected = s.id === activeStudy?.id;
                     return (
                       <g
@@ -354,7 +379,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                 Hồ sơ Tác động Đa chiều ({activeStudy?.id ?? 'Corpus'})
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Đánh giá mức độ ứng dụng thực tiễn của {activeStudy?.id}
+                Đánh giá đa chiều cho nghiên cứu {activeStudy?.id}
               </p>
             </div>
 
