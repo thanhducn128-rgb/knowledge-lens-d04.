@@ -1,0 +1,6 @@
+{
+  "name": "Knowledge Lens - Space Biology Knowledge Engine (D04)",
+  "description": "Interactive NASA space biology knowledge graph, dynamic experiment results dashboard, and real-time Gemini AI research assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
