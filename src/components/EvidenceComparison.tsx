@@ -1,99 +1,62 @@
-import React, { useMemo } from 'react';
-import { NasaStudy } from '../data/nasaStudies';
+import React, { useEffect, useState } from 'react';
+import { AudienceMode, NasaStudy } from '../data/nasaStudies';
 
 interface EvidenceComparisonProps {
-  studies?: NasaStudy[];
-  availableStudies?: NasaStudy[];
-  selectedIds?: string[];
-  comparisonIds?: string[];
-  selectedStudyId?: string;
-  onAdd?: (id: string) => void;
-  onAddComparison?: (id: string) => void;
-  onRemove?: (id: string) => void;
-  onRemoveComparison?: (id: string) => void;
-  onSelectStudy?: (id: string) => void;
-  onAddAll?: () => void;
-  onClearAll?: () => void;
+  availableStudies: NasaStudy[];
+  comparedStudies: NasaStudy[];
+  selectedStudyId: string;
+  onSelectStudy: (id: string) => void;
+  onAddStudy: (id: string) => void;
+  onRemoveStudy: (id: string) => void;
+  onAddAll: () => void;
+  onClearAll: () => void;
+  audienceMode: AudienceMode;
 }
 
 export const EvidenceComparison: React.FC<EvidenceComparisonProps> = ({
-  studies = [],
-  availableStudies,
-  selectedIds,
-  comparisonIds,
+  availableStudies = [],
+  comparedStudies = [],
   selectedStudyId,
-  onAdd,
-  onAddComparison,
-  onRemove,
-  onRemoveComparison,
   onSelectStudy,
+  onAddStudy,
+  onRemoveStudy,
   onAddAll,
   onClearAll,
+  audienceMode,
 }) => {
-  const pool = useMemo(() => {
-    if (availableStudies && availableStudies.length > 0) return availableStudies;
-    return studies;
-  }, [availableStudies, studies]);
+  const remainingStudies = availableStudies.filter(
+    (s) => !comparedStudies.some((c) => c.id === s.id)
+  );
 
-  const activeIds = useMemo(() => {
-    if (Array.isArray(comparisonIds)) return comparisonIds;
-    if (Array.isArray(selectedIds)) return selectedIds;
-    return [];
-  }, [comparisonIds, selectedIds]);
+  const [pendingId, setPendingId] = useState<string>('');
 
-  const handleAdd = (id: string) => {
-    if (!id) return;
-    if (onAddComparison) onAddComparison(id);
-    if (onAdd) onAdd(id);
-  };
-
-  const handleRemove = (id: string) => {
-    if (!id) return;
-    if (onRemoveComparison) onRemoveComparison(id);
-    if (onRemove) onRemove(id);
-  };
-
-  const comparedStudies = useMemo(() => {
-    return activeIds
-      .map((id) => pool.find((s) => s.id === id) || studies.find((s) => s.id === id))
-      .filter((s): s is NasaStudy => Boolean(s));
-  }, [activeIds, pool, studies]);
-
-  const remainingStudies = useMemo(() => {
-    return pool.filter((s) => !activeIds.includes(s.id));
-  }, [pool, activeIds]);
-
-  const activeSingleStudy = useMemo(() => {
-    if (!selectedStudyId) return undefined;
-    return pool.find((s) => s.id === selectedStudyId) || studies.find((s) => s.id === selectedStudyId);
-  }, [selectedStudyId, pool, studies]);
-
-  const handleAddAllRemaining = () => {
-    if (onAddAll) {
-      onAddAll();
-      return;
+  useEffect(() => {
+    if (remainingStudies.length > 0) {
+      if (!remainingStudies.some((s) => s.id === pendingId)) {
+        setPendingId(remainingStudies[0].id);
+      }
+    } else {
+      setPendingId('');
     }
-    remainingStudies.forEach((s) => handleAdd(s.id));
-  };
+  }, [remainingStudies, pendingId]);
 
-  const handleClearAllItems = () => {
-    if (onClearAll) {
-      onClearAll();
-      return;
+  const handleSelectAndAdd = (value: string) => {
+    setPendingId(value);
+    if (value) {
+      onAddStudy(value);
     }
-    activeIds.forEach((id) => handleRemove(id));
   };
 
   return (
     <section
-      id="comparison-section"
       aria-label="Đối chiếu nghiên cứu đã chọn"
       className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col gap-4"
     >
+      {/* Header & Thanh công cụ thêm không giới hạn */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-slate-900">
-            Đối chiếu nghiên cứu đã chọn ({comparedStudies.length}/{pool.length} bài thuộc nhóm lọc)
+            Đối chiếu nghiên cứu đã chọn ({comparedStudies.length}/{availableStudies.length} bài thuộc nhóm lọc)
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Chọn không giới hạn tất cả các bài báo của chủng loại &amp; cơ quan đang lọc (kéo thanh ngang để xem thêm).
@@ -101,43 +64,39 @@ export const EvidenceComparison: React.FC<EvidenceComparisonProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Thêm nghiên cứu vào đối chiếu"
-            value=""
-            onChange={(e) => {
-              if (e.target.value) {
-                handleAdd(e.target.value);
-              }
-            }}
-            className="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-teal-700 max-w-[240px]"
-          >
-            <option value="">
-              {remainingStudies.length > 0
-                ? `+ Thêm vào đối chiếu (${remainingStudies.length} bài)...`
-                : 'Đã thêm tất cả bài trong nhóm'}
-            </option>
-            {remainingStudies.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.id} ({s.mission} · {s.tissue.split(' (')[0]})
+          {remainingStudies.length > 0 && (
+            <select
+              aria-label="Chọn nghiên cứu thêm vào bảng đối chiếu"
+              value=""
+              onChange={(e) => handleSelectAndAdd(e.target.value)}
+              className="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white text-slate-800 focus:outline-none focus:border-teal-600 max-w-[230px]"
+            >
+              <option value="" disabled>
+                + Thêm vào đối chiếu ({remainingStudies.length} bài)...
               </option>
-            ))}
-          </select>
+              {remainingStudies.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.id} · {s.mission} ({s.tissue.split(' (')[0]})
+                </option>
+              ))}
+            </select>
+          )}
 
           {remainingStudies.length > 0 && (
             <button
               type="button"
-              onClick={handleAddAllRemaining}
-              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition-colors"
+              onClick={onAddAll}
+              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition-colors whitespace-nowrap"
             >
-              + Thêm tất cả ({remainingStudies.length})
+              + Thêm tất cả ({availableStudies.length})
             </button>
           )}
 
           {comparedStudies.length > 0 && (
             <button
               type="button"
-              onClick={handleClearAllItems}
-              className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors"
+              onClick={onClearAll}
+              className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-700 transition-colors whitespace-nowrap"
             >
               Xóa hết
             </button>
@@ -145,150 +104,192 @@ export const EvidenceComparison: React.FC<EvidenceComparisonProps> = ({
         </div>
       </div>
 
+      {/* Bảng đối chiếu cuộn ngang */}
       {comparedStudies.length === 0 ? (
-        <div className="py-8 px-4 text-center border border-dashed border-slate-300 rounded-xl bg-slate-50/50 text-xs text-slate-600">
+        <div className="py-8 px-4 text-center border border-dashed border-slate-300 rounded-xl bg-slate-50/60 text-xs text-slate-500">
           Chưa có nghiên cứu nào trong bảng đối chiếu. Hãy chọn ở danh sách phía trên hoặc bấm{' '}
           <strong className="text-teal-800">+ Thêm tất cả</strong> để đối chiếu toàn bộ nhóm lọc.
         </div>
       ) : (
-        <div className="w-full overflow-x-auto border border-slate-200 rounded-xl">
+        <div className="w-full overflow-x-auto border border-slate-200 rounded-xl pb-1">
           <table className="w-max min-w-full border-collapse text-left text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200">
-                <th className="sticky left-0 z-10 bg-slate-50 py-2.5 px-3 font-semibold text-slate-600 w-[155px] min-w-[155px] border-r border-slate-200 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
+                <th className="sticky left-0 z-20 bg-slate-50 py-3 px-3.5 font-semibold text-slate-600 min-w-[165px] max-w-[165px] border-r border-slate-200 shadow-[2px_0_5px_-2px_rgba(15,23,42,0.06)]">
                   Tiêu chí đối chiếu
                 </th>
-                {comparedStudies.map((s) => {
-                  const isActive = s.id === selectedStudyId;
+                {comparedStudies.map((study) => {
+                  const isSelected = study.id === selectedStudyId;
                   return (
                     <th
-                      key={s.id}
-                      className={`py-2.5 px-3 font-bold min-w-[230px] max-w-[250px] border-r border-slate-200 last:border-r-0 align-top ${
-                        isActive ? 'bg-teal-50/60 text-teal-900' : 'text-slate-900'
+                      key={study.id}
+                      onClick={() => onSelectStudy(study.id)}
+                      className={`py-2.5 px-3.5 min-w-[235px] max-w-[260px] align-top border-r border-slate-200 last:border-r-0 cursor-pointer transition-colors ${
+                        isSelected ? 'bg-teal-50/70' : 'hover:bg-slate-100/70'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-mono font-bold text-slate-900 text-xs flex items-center gap-1.5">
+                            <span>{study.id}</span>
+                            <span className="font-sans font-normal text-[11px] text-slate-500">
+                              ({study.mission})
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-normal text-slate-500 mt-0.5">
+                            {study.tissue}
+                          </div>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => onSelectStudy && onSelectStudy(s.id)}
-                          className="text-left hover:underline font-mono text-xs font-bold text-slate-900"
-                          title="Nhấp để xem chi tiết nghiên cứu này"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveStudy(study.id);
+                          }}
+                          title={`Gỡ ${study.id} khỏi bảng đối chiếu`}
+                          className="text-slate-400 hover:text-rose-600 p-0.5 rounded transition-colors shrink-0"
                         >
-                          {s.id} ({s.mission})
+                          ✕
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemove(s.id)}
-                          aria-label={`Xóa ${s.id} khỏi đối chiếu`}
-                          className="text-slate-400 hover:text-rose-600 font-sans text-sm leading-none px-1 rounded"
-                          title="Xóa khỏi đối chiếu"
-                        >
-                          ×
-                        </button>
-                      </div>
-                      <div className="mt-1 flex items-center gap-1.5 font-normal">
-                        {s.hasQuantData && s.fltChangePct !== null ? (
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-medium">
-                            Có số liệu đồ thị ({s.fltChangePct > 0 ? '+' : ''}
-                            {s.fltChangePct}%)
-                          </span>
-                        ) : (
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px]">
-                            Dữ liệu không đủ (ẩn đồ thị)
-                          </span>
-                        )}
                       </div>
                     </th>
                   );
                 })}
               </tr>
             </thead>
+
             <tbody className="divide-y divide-slate-200">
+              {/* Đối tượng / Chủng */}
               <tr>
-                <td className="sticky left-0 z-10 bg-white py-2.5 px-3 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
+                <td className="sticky left-0 z-10 bg-white py-2.5 px-3.5 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_5px_-2px_rgba(15,23,42,0.06)]">
                   Đối tượng / Chủng
                 </td>
-                {comparedStudies.map((s) => (
-                  <td key={s.id} className="py-2.5 px-3 text-slate-800 border-r border-slate-200 last:border-r-0 align-top">
-                    <div className="font-medium">{s.organism}</div>
-                    <div className="text-[11px] text-slate-500">{s.strainOrModel}</div>
+                {comparedStudies.map((study) => (
+                  <td
+                    key={study.id}
+                    className="py-2.5 px-3.5 text-slate-800 border-r border-slate-200 last:border-r-0 align-top"
+                  >
+                    <div className="font-medium italic">{study.organism}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {study.strainOrModel}
+                    </div>
                   </td>
                 ))}
               </tr>
-              <tr>
-                <td className="sticky left-0 z-10 bg-white py-2.5 px-3 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
-                  Cơ quan / Mô đích
-                </td>
-                {comparedStudies.map((s) => (
-                  <td key={s.id} className="py-2.5 px-3 text-slate-800 border-r border-slate-200 last:border-r-0 align-top">
-                    {s.tissue}
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <td className="sticky left-0 z-10 bg-white py-2.5 px-3 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
+
+              {/* Thời gian bay */}
+              <tr className="bg-slate-50/40">
+                <td className="sticky left-0 z-10 bg-slate-50 py-2.5 px-3.5 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_5px_-2px_rgba(15,23,42,0.06)]">
                   Thời gian bay
                 </td>
-                {comparedStudies.map((s) => (
-                  <td key={s.id} className="py-2.5 px-3 font-mono text-slate-800 border-r border-slate-200 last:border-r-0 align-top">
-                    {s.durationDays}
+                {comparedStudies.map((study) => (
+                  <td
+                    key={study.id}
+                    className="py-2.5 px-3.5 font-mono text-slate-800 border-r border-slate-200 last:border-r-0 align-top"
+                  >
+                    {study.durationDays}
                   </td>
                 ))}
               </tr>
+
+              {/* Kỹ thuật đo */}
               <tr>
-                <td className="sticky left-0 z-10 bg-white py-2.5 px-3 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
+                <td className="sticky left-0 z-10 bg-white py-2.5 px-3.5 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_5px_-2px_rgba(15,23,42,0.06)]">
                   Phương pháp đo
                 </td>
-                {comparedStudies.map((s) => (
-                  <td key={s.id} className="py-2.5 px-3 text-slate-700 border-r border-slate-200 last:border-r-0 align-top">
-                    {s.assays.join(', ')}
+                {comparedStudies.map((study) => (
+                  <td
+                    key={study.id}
+                    className="py-2.5 px-3.5 border-r border-slate-200 last:border-r-0 align-top"
+                  >
+                    <div className="flex flex-wrap gap-1">
+                      {study.assays.map((a) => (
+                        <span
+                          key={a}
+                          className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10.5px] font-medium"
+                        >
+                          {a}
+                        </span>
+                      ))}
+                    </div>
                   </td>
                 ))}
               </tr>
-              <tr>
-                <td className="sticky left-0 z-10 bg-white py-2.5 px-3 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
+
+              {/* Kết quả đo chính */}
+              <tr className="bg-slate-50/40">
+                <td className="sticky left-0 z-10 bg-slate-50 py-2.5 px-3.5 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_5px_-2px_rgba(15,23,42,0.06)]">
                   Kết quả đo chính
                 </td>
-                {comparedStudies.map((s) => (
-                  <td key={s.id} className="py-2.5 px-3 font-mono text-slate-900 border-r border-slate-200 last:border-r-0 align-top">
-                    {s.resultSummary}
+                {comparedStudies.map((study) => (
+                  <td
+                    key={study.id}
+                    className="py-2.5 px-3.5 border-r border-slate-200 last:border-r-0 align-top"
+                  >
+                    <div className="text-slate-700 mb-1">{study.metricName}</div>
+                    <div
+                      className={`font-mono font-semibold ${
+                        study.hasQuantData
+                          ? 'text-amber-700'
+                          : 'text-slate-500 italic font-sans font-normal'
+                      }`}
+                    >
+                      {study.resultSummary}
+                    </div>
                   </td>
                 ))}
               </tr>
+
+              {/* Đánh giá & Biểu đồ */}
               <tr>
-                <td className="sticky left-0 z-10 bg-white py-2.5 px-3 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.06)]">
-                  Đánh giá thống kê
+                <td className="sticky left-0 z-10 bg-white py-2.5 px-3.5 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_5px_-2px_rgba(15,23,42,0.06)]">
+                  Đánh giá &amp; Biểu đồ
                 </td>
-                {comparedStudies.map((s) => (
-                  <td key={s.id} className="py-2.5 px-3 border-r border-slate-200 last:border-r-0 align-top">
+                {comparedStudies.map((study) => (
+                  <td
+                    key={study.id}
+                    className="py-2.5 px-3.5 border-r border-slate-200 last:border-r-0 align-top"
+                  >
                     <span
-                      className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                        s.consensusType === 'consensus' || s.consensusType === 'protective'
+                      className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                        study.consensusType === 'consensus'
                           ? 'bg-teal-50 text-teal-800 border border-teal-200'
-                          : s.consensusType === 'trend'
+                          : study.consensusType === 'trend'
                             ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                            : 'bg-slate-100 text-slate-600 border border-slate-200'
+                            : study.consensusType === 'protective'
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200'
                       }`}
                     >
-                      {s.consensusLabel}
+                      {study.consensusLabel}
                     </span>
+                    <div className="text-[11px] text-slate-500 mt-1">
+                      {study.hasQuantData
+                        ? '✓ Hiển thị trên Biểu đồ Động'
+                        : '— Ẩn khỏi Biểu đồ Động (thiếu %)'}
+                    </div>
+                  </td>
+                ))}
+              </tr>
+
+              {/* Tóm tắt chuyên sâu / Đời sống */}
+              <tr className="bg-slate-50/40">
+                <td className="sticky left-0 z-10 bg-slate-50 py-2.5 px-3.5 font-medium text-slate-600 border-r border-slate-200 shadow-[2px_0_5px_-2px_rgba(15,23,42,0.06)]">
+                  {audienceMode === 'researcher' ? 'Ghi chú cơ chế' : 'Ý nghĩa thực tiễn'}
+                </td>
+                {comparedStudies.map((study) => (
+                  <td
+                    key={study.id}
+                    className="py-2.5 px-3.5 text-slate-700 leading-relaxed border-r border-slate-200 last:border-r-0 align-top"
+                  >
+                    {audienceMode === 'researcher'
+                      ? study.researcherNote
+                      : study.everydayTakeaway}
                   </td>
                 ))}
               </tr>
             </tbody>
           </table>
-        </div>
-      )}
-
-      {activeSingleStudy && !activeIds.includes(activeSingleStudy.id) && (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => handleAdd(activeSingleStudy.id)}
-            className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-teal-300 bg-teal-50/70 text-teal-800 hover:bg-teal-100 transition-colors"
-          >
-            + Đưa {activeSingleStudy.id} vào bảng đối chiếu
-          </button>
         </div>
       )}
     </section>
