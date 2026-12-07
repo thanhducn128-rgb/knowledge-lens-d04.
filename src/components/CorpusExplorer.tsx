@@ -1,147 +1,127 @@
-import React, { useMemo } from 'react';
-import {
-  NASA_STUDIES,
-  ORGANISM_OPTIONS,
-  TISSUE_OPTIONS,
-  CONDITION_OPTIONS,
-  NasaStudy,
-  FilterState,
-} from '../data/nasaStudies';
-import { Filter, Search, Check, Plus } from 'lucide-react';
+import React, { useMemo } from "react";
+import { Search, Check, Plus } from "lucide-react";
 
-interface CorpusExplorerProps {
-  studies?: NasaStudy[];
-  filteredStudies?: NasaStudy[];
-  allStudies?: NasaStudy[];
-  filter?: FilterState;
-  filters?: FilterState;
-  onFilterChange?: (updater: FilterState | ((prev: FilterState) => FilterState)) => void;
-  onChangeFilter?: (updater: FilterState | ((prev: FilterState) => FilterState)) => void;
-  selectedStudyId?: string;
-  onSelectStudy?: (osdId: string) => void;
-  comparedIds?: string[];
-  onToggleCompare?: (osdId: string) => void;
-  organismOptions?: Array<{ value: string; label: string }>;
-  tissueOptions?: Array<{ value: string; label: string }>;
-  conditionOptions?: Array<{ value: string; label: string }>;
+export interface FilterState {
+  organism: string;
+  tissue: string;
+  condition: string;
+  searchQuery: string;
 }
 
+interface CorpusExplorerProps {
+  studies?: any[];
+  allStudies?: any[];
+  filteredStudies?: any[];
+  selectedStudyId?: string;
+  onSelectStudy?: (id: string) => void;
+  filter?: FilterState;
+  filters?: FilterState;
+  onFilterChange?: (next: FilterState) => void;
+  onChangeFilter?: (next: FilterState) => void;
+  comparedIds?: string[];
+  onToggleCompare?: (id: string) => void;
+}
+
+const ORGANISMS = [
+  { value: "Mus musculus", label: "Mus musculus (Chuột)" },
+  { value: "Homo sapiens", label: "Homo sapiens (Con người)" },
+  { value: "Arabidopsis thaliana", label: "Arabidopsis thaliana (Thực vật)" },
+];
+
 export const CorpusExplorer: React.FC<CorpusExplorerProps> = (props) => {
-  const safeAllStudies = useMemo(
-    () =>
-      Array.isArray(props.allStudies) && props.allStudies.length > 0
-        ? props.allStudies
-        : Array.isArray(NASA_STUDIES)
-        ? NASA_STUDIES
-        : [],
-    [props.allStudies]
-  );
-
-  const safeOrganismOptions = useMemo(() => {
-    const raw =
-      Array.isArray(props.organismOptions) && props.organismOptions.length > 0
-        ? props.organismOptions
-        : Array.isArray(ORGANISM_OPTIONS) && ORGANISM_OPTIONS.length > 0
-        ? ORGANISM_OPTIONS
-        : [
-            { value: 'Mus musculus', label: 'Mus musculus (Chuột)' },
-            { value: 'Homo sapiens', label: 'Homo sapiens (Con người)' },
-            { value: 'Arabidopsis thaliana', label: 'Arabidopsis thaliana (Thực vật)' },
-          ];
-    return raw.filter((o) => o && o.value !== 'ALL');
-  }, [props.organismOptions]);
-
-  const defaultOrganism = safeOrganismOptions[0]?.value || 'Mus musculus';
-
-  const activeFilter: FilterState = useMemo(() => {
-    const raw = props.filter || props.filters;
-    return {
-      organism: raw?.organism || defaultOrganism,
-      tissue: raw?.tissue || 'ALL',
-      condition: raw?.condition || 'ALL',
-      search: raw?.search || '',
-    };
-  }, [props.filter, props.filters, defaultOrganism]);
-
-  const emitFilterChange = (nextPartial: Partial<FilterState>) => {
-    const nextState: FilterState = {
-      ...activeFilter,
-      ...nextPartial,
-    };
-    if (typeof props.onFilterChange === 'function') {
-      props.onFilterChange(nextState);
-    } else if (typeof props.onChangeFilter === 'function') {
-      props.onChangeFilter(nextState);
-    }
+  const safeFilter: FilterState = {
+    organism: props.filter?.organism || props.filters?.organism || "Mus musculus",
+    tissue: props.filter?.tissue || props.filters?.tissue || "ALL",
+    condition: props.filter?.condition || props.filters?.condition || "ALL",
+    searchQuery: props.filter?.searchQuery ?? props.filters?.searchQuery ?? "",
   };
 
-  const displayStudies = useMemo(() => {
+  const emitFilterChange = (next: FilterState) => {
+    if (typeof props.onFilterChange === "function") props.onFilterChange(next);
+    if (typeof props.onChangeFilter === "function") props.onChangeFilter(next);
+  };
+
+  const sourceList = useMemo(() => {
+    if (Array.isArray(props.allStudies) && props.allStudies.length > 0) return props.allStudies;
+    if (Array.isArray(props.studies) && props.studies.length > 0) return props.studies;
     if (Array.isArray(props.filteredStudies)) return props.filteredStudies;
-    if (Array.isArray(props.studies)) return props.studies;
-    return safeAllStudies.filter((s) => s.organism === activeFilter.organism);
-  }, [props.filteredStudies, props.studies, safeAllStudies, activeFilter.organism]);
+    return [];
+  }, [props.allStudies, props.studies, props.filteredStudies]);
+
+  const organismStudies = useMemo(() => {
+    return sourceList.filter((s) => {
+      const org = String(s?.organism || "");
+      return org.toLowerCase().includes(safeFilter.organism.toLowerCase());
+    });
+  }, [sourceList, safeFilter.organism]);
 
   const availableTissues = useMemo(() => {
-    const baseTissues =
-      Array.isArray(props.tissueOptions) && props.tissueOptions.length > 0
-        ? props.tissueOptions
-        : Array.isArray(TISSUE_OPTIONS)
-        ? TISSUE_OPTIONS
-        : [{ value: 'ALL', label: 'Tất cả cơ quan' }];
+    const set = new Set<string>();
+    organismStudies.forEach((s) => {
+      if (s?.tissue) set.add(String(s.tissue));
+    });
+    return Array.from(set);
+  }, [organismStudies]);
 
-    const organismStudies = safeAllStudies.filter((s) => s.organism === activeFilter.organism);
-    const validTissueSet = new Set(organismStudies.map((s) => s.tissue));
+  const availableConditions = useMemo(() => {
+    const set = new Set<string>();
+    organismStudies.forEach((s) => {
+      if (s?.condition) set.add(String(s.condition));
+    });
+    return Array.from(set);
+  }, [organismStudies]);
 
-    return baseTissues.filter(
-      (opt) => opt && (opt.value === 'ALL' || validTissueSet.has(opt.value))
-    );
-  }, [props.tissueOptions, safeAllStudies, activeFilter.organism]);
-
-  const safeConditionOptions = useMemo(() => {
-    return Array.isArray(props.conditionOptions) && props.conditionOptions.length > 0
-      ? props.conditionOptions
-      : Array.isArray(CONDITION_OPTIONS)
-      ? CONDITION_OPTIONS
-      : [{ value: 'ALL', label: 'Tất cả điều kiện' }];
-  }, [props.conditionOptions]);
+  const displayedStudies = useMemo(() => {
+    if (Array.isArray(props.filteredStudies)) return props.filteredStudies;
+    return organismStudies.filter((s) => {
+      if (safeFilter.tissue !== "ALL" && String(s?.tissue || "") !== safeFilter.tissue) return false;
+      if (safeFilter.condition !== "ALL" && String(s?.condition || "") !== safeFilter.condition) return false;
+      if (safeFilter.searchQuery.trim()) {
+        const q = safeFilter.searchQuery.trim().toLowerCase();
+        const hay = `${s?.id || ""} ${s?.title || ""} ${s?.mission || ""} ${s?.tissue || ""} ${s?.mechanism || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [props.filteredStudies, organismStudies, safeFilter]);
 
   const comparedSet = useMemo(() => new Set(props.comparedIds || []), [props.comparedIds]);
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col">
-      <div className="flex items-start justify-between gap-2 mb-3">
+    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 flex flex-col h-full">
+      <div className="flex items-start justify-between gap-2 mb-1">
         <div>
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
-            <Filter className="w-4 h-4 text-teal-600" />
-            1. Corpus Explorer
-          </h2>
+          <h2 className="text-lg font-bold text-slate-900">1. Corpus Explorer</h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Chọn sinh vật, cơ quan và nghiên cứu để phân tích
           </p>
         </div>
-        <span className="px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-700 text-xs font-bold shrink-0">
-          {displayStudies.length} bài
+        <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+          {displayedStudies.length} bài
         </span>
       </div>
 
-      <div className="space-y-3 mb-4">
+      <div className="space-y-3 mt-4">
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1">
             Sinh vật thí nghiệm
           </label>
           <select
-            value={activeFilter.organism}
-            onChange={(e) =>
+            value={safeFilter.organism}
+            onChange={(e) => {
+              const nextOrg = e.target.value;
               emitFilterChange({
-                organism: e.target.value,
-                tissue: 'ALL',
-              })
-            }
-            className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-teal-600"
+                organism: nextOrg,
+                tissue: "ALL",
+                condition: "ALL",
+                searchQuery: "",
+              });
+            }}
+            className="w-full rounded-xl border border-emerald-500/70 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
           >
-            {safeOrganismOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
+            {ORGANISMS.map((org) => (
+              <option key={org.value} value={org.value}>
+                {org.label}
               </option>
             ))}
           </select>
@@ -152,13 +132,14 @@ export const CorpusExplorer: React.FC<CorpusExplorerProps> = (props) => {
             Cơ quan / Mô đích
           </label>
           <select
-            value={activeFilter.tissue}
-            onChange={(e) => emitFilterChange({ tissue: e.target.value })}
-            className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-teal-600"
+            value={safeFilter.tissue}
+            onChange={(e) => emitFilterChange({ ...safeFilter, tissue: e.target.value })}
+            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
           >
-            {availableTissues.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
+            <option value="ALL">Tất cả cơ quan</option>
+            {availableTissues.map((t) => (
+              <option key={t} value={t}>
+                {t}
               </option>
             ))}
           </select>
@@ -169,13 +150,14 @@ export const CorpusExplorer: React.FC<CorpusExplorerProps> = (props) => {
             Điều kiện so sánh
           </label>
           <select
-            value={activeFilter.condition}
-            onChange={(e) => emitFilterChange({ condition: e.target.value })}
-            className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-teal-600"
+            value={safeFilter.condition}
+            onChange={(e) => emitFilterChange({ ...safeFilter, condition: e.target.value })}
+            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
           >
-            {safeConditionOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
+            <option value="ALL">Tất cả điều kiện</option>
+            {availableConditions.map((c) => (
+              <option key={c} value={c}>
+                {c}
               </option>
             ))}
           </select>
@@ -186,85 +168,89 @@ export const CorpusExplorer: React.FC<CorpusExplorerProps> = (props) => {
             Tìm nhanh mã OSD / từ khóa
           </label>
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              value={activeFilter.search}
-              onChange={(e) => emitFilterChange({ search: e.target.value })}
+              value={safeFilter.searchQuery}
+              onChange={(e) => emitFilterChange({ ...safeFilter, searchQuery: e.target.value })}
               placeholder="Ví dụ: OSD-47, lipid, RR-1..."
-              className="w-full text-xs pl-8 pr-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-teal-600"
+              className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
             />
           </div>
         </div>
       </div>
 
-      <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-        {displayStudies.length === 0 ? (
-          <div className="p-4 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
-            Không tìm thấy nghiên cứu phù hợp bộ lọc.
+      <div className="mt-4 space-y-2.5 overflow-y-auto max-h-[340px] pr-1">
+        {displayedStudies.length === 0 ? (
+          <div className="text-center py-8 text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">
+            Không tìm thấy nghiên cứu khớp bộ lọc.
           </div>
         ) : (
-          displayStudies.map((study) => {
-            const isSelected = study.osdId === props.selectedStudyId;
-            const isCompared = comparedSet.has(study.osdId);
-            const hasQuant =
-              typeof study.fltChangePct === 'number' && !Number.isNaN(study.fltChangePct);
+          displayedStudies.map((study: any) => {
+            const id = String(study?.id || "");
+            const isSelected = id === props.selectedStudyId;
+            const isCompared = comparedSet.has(id);
+            const hasNumeric =
+              typeof study?.fltChangePct === "number" && !Number.isNaN(study.fltChangePct);
 
             return (
               <div
-                key={study.osdId}
-                onClick={() => props.onSelectStudy && props.onSelectStudy(study.osdId)}
-                className={`p-3 rounded-xl border cursor-pointer transition-all ${
+                key={id}
+                onClick={() => props.onSelectStudy && props.onSelectStudy(id)}
+                className={`p-3 rounded-xl border transition cursor-pointer ${
                   isSelected
-                    ? 'bg-teal-50/70 border-teal-500 shadow-2xs'
-                    : 'bg-white border-slate-200 hover:border-teal-300'
+                    ? "border-emerald-500 bg-emerald-50/40 shadow-xs"
+                    : "border-slate-200/90 bg-white hover:border-slate-300"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-bold text-xs text-slate-900 shrink-0">{study.osdId}</span>
-                    <span className="text-[11px] text-slate-500 truncate">{study.mission}</span>
+                    <span className="text-xs font-bold text-slate-900 whitespace-nowrap">
+                      {id}
+                    </span>
+                    <span className="text-[11px] text-slate-500 truncate">
+                      {study?.mission || ""}
+                    </span>
                   </div>
-
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (props.onToggleCompare) props.onToggleCompare(study.osdId);
+                      if (props.onToggleCompare) props.onToggleCompare(id);
                     }}
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors ${
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold transition whitespace-nowrap ${
                       isCompared
-                        ? 'bg-teal-600 text-white'
-                        : 'bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-teal-700 border border-slate-200'
+                        ? "bg-emerald-700 text-white"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                     }`}
                   >
                     {isCompared ? (
                       <>
-                        <Check className="w-3 h-3" />
-                        Đang đối chiếu
+                        <Check className="w-3 h-3" /> Đang đối chiếu
                       </>
                     ) : (
                       <>
-                        <Plus className="w-3 h-3" />
-                        Đối chiếu
+                        <Plus className="w-3 h-3" /> Đối chiếu
                       </>
                     )}
                   </button>
                 </div>
 
-                <p className="text-xs text-slate-700 font-medium line-clamp-2 leading-snug mb-1.5">
-                  {study.title}
+                <p className="text-xs font-medium text-slate-800 line-clamp-2 leading-snug mb-1.5">
+                  {study?.title || ""}
                 </p>
 
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-500">{study.tissue}</span>
-                  {hasQuant ? (
-                    <span className="font-semibold text-amber-700">
-                      {study.fltChangePct! > 0 ? `+${study.fltChangePct}%` : `${study.fltChangePct}%`}{' '}
-                      {study.pValue ? `(p = ${study.pValue})` : ''}
+                <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100">
+                  <span className="text-slate-500 truncate">{study?.tissue || ""}</span>
+                  {hasNumeric ? (
+                    <span className="font-semibold text-amber-700 whitespace-nowrap">
+                      {study.fltChangePct > 0 ? `+${study.fltChangePct}%` : `${study.fltChangePct}%`}{" "}
+                      {study?.pValue ? `(p = ${study.pValue})` : ""}
                     </span>
                   ) : (
-                    <span className="text-slate-400">Dữ liệu không đủ</span>
+                    <span className="text-slate-400 font-medium whitespace-nowrap">
+                      Dữ liệu không đủ
+                    </span>
                   )}
                 </div>
               </div>
