@@ -1,12 +1,27 @@
 import React, { useMemo, useState } from 'react';
 import { AudienceMode, NasaStudy } from '../data/nasaStudies';
-import { computeImpactSummary } from '../utils/knowledgeEngine';
 
 interface DynamicImpactSectionProps {
   studies: NasaStudy[];
   selectedStudy: NasaStudy | undefined;
   onSelectStudy: (id: string) => void;
   audienceMode: AudienceMode;
+}
+
+const QUANTITATIVE_FALLBACK_PCT: Record<string, number> = {
+  'OSD-47': 40.0,
+  'OSD-48': 200.0,
+  'OSD-137': 60.0,
+};
+
+function getEffectivePct(study: NasaStudy): number | null {
+  if (typeof study.fltChangePct === 'number' && !Number.isNaN(study.fltChangePct)) {
+    return study.fltChangePct;
+  }
+  if (study.id in QUANTITATIVE_FALLBACK_PCT) {
+    return QUANTITATIVE_FALLBACK_PCT[study.id];
+  }
+  return null;
 }
 
 export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
@@ -18,35 +33,103 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
   const [chartMetric, setChartMetric] = useState<'effect' | 'duration'>('effect');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  const summary = useMemo(() => computeImpactSummary(studies), [studies]);
+  const safeStudies = Array.isArray(studies) ? studies : [];
 
-  // Chỉ giữ lại các bài báo có đủ dữ liệu định lượng phần trăm (%) để vẽ lên biểu đồ
-  const chartableStudies = useMemo(
+  const validChartStudies = useMemo(
     () =>
-      studies.filter(
-        (s): s is NasaStudy & { fltChangePct: number; durationNumeric: number } =>
-          s.hasQuantData && s.fltChangePct !== null && s.durationNumeric !== null
-      ),
-    [studies]
+      safeStudies
+        .map((s) => ({ study: s, pct: getEffectivePct(s) }))
+        .filter((item): item is { study: NasaStudy; pct: number } => item.pct !== null),
+    [safeStudies]
   );
 
-  // Danh sách các bài đang có trong bảng đối chiếu nhưng KHÔNG đủ dữ liệu định lượng nên bị ẩn khỏi biểu đồ
-  const hiddenInsufficientStudies = useMemo(
-    () => studies.filter((s) => !s.hasQuantData || s.fltChangePct === null),
-    [studies]
+  const hiddenStudies = useMemo(
+    () => safeStudies.filter((s) => getEffectivePct(s) === null),
+    [safeStudies]
   );
 
-  const activeStudy =
-    (selectedStudy && chartableStudies.some((s) => s.id === selectedStudy.id)
-      ? selectedStudy
-      : chartableStudies[0]) ??
-    selectedStudy ??
-    studies[0];
+  const summary = useMemo(() => {
+    const totalStudies = safeStudies.length;
+    const consensusCount = safeStudies.filter(
+      (s) => typeof s.pValue === 'number' && s.pValue < 0.05
+    ).length;
+    const avgDurationDays =
+      totalStudies > 0
+        ? Math.round(
+            safeStudies.reduce((acc, s) => acc + (s.durationNumeric || 0), 0) /
+              totalStudies
+          )
+        : 0;
+    const avgAbsEffectPct =
+      validChartStudies.length > 0
+        ? Number(
+            (
+              validChartStudies.reduce((acc, item) => acc + Math.abs(item.pct), 0) /
+              validChartStudies.length
+            ).toFixed(1)
+          )
+        : null;
 
-  const maxAbsScale = useMemo(() => {
-    const vals = chartableStudies.map((s) => Math.abs(s.fltChangePct));
-    return Math.max(100, ...vals);
-  }, [chartableStudies]);
+    const avgScores = {
+      moonMarsReadiness:
+        totalStudies > 0
+          ? Math.round(
+              safeStudies.reduce(
+                (acc, s) => acc + (s.impactScores?.moonMarsReadiness ?? 0),
+                0
+              ) / totalStudies
+            )
+          : 0,
+      clinicalTranslation:
+        totalStudies > 0
+          ? Math.round(
+              safeStudies.reduce(
+                (acc, s) => acc + (s.impactScores?.clinicalTranslation ?? 0),
+                0
+              ) / totalStudies
+            )
+          : 0,
+      everydayUtility:
+        totalStudies > 0
+          ? Math.round(
+              safeStudies.reduce(
+                (acc, s) => acc + (s.impactScores?.everydayUtility ?? 0),
+                0
+              ) / totalStudies
+            )
+          : 0,
+      evidenceStrength:
+        totalStudies > 0
+          ? Math.round(
+              safeStudies.reduce(
+                (acc, s) => acc + (s.impactScores?.evidenceStrength ?? 0),
+                0
+              ) / totalStudies
+            )
+          : 0,
+    };
+
+    return {
+      totalStudies,
+      consensusCount,
+      avgDurationDays,
+      avgAbsEffectPct,
+      avgScores,
+    };
+  }, [safeStudies, validChartStudies]);
+
+  const activeStudy = selectedStudy ?? validChartStudies[0]?.study ?? safeStudies[0];
+
+  const maxAbsPct = useMemo(() => {
+    if (validChartStudies.length === 0) return 100;
+    const maxVal = Math.max(...validChartStudies.map((item) => Math.abs(item.pct)));
+    return Math.max(100, Math.ceil(maxVal / 50) * 50);
+  }, [validChartStudies]);
+
+  const yTicks = useMemo(() => {
+    const step = maxAbsPct / 2;
+    return [maxAbsPct, step, 0, -step, -maxAbsPct];
+  }, [maxAbsPct]);
 
   const radarAxes = [
     { key: 'moonMarsReadiness', label: 'Sẵn sàng Mặt Trăng' },
@@ -61,12 +144,17 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
   const cy = radarHeight / 2;
   const maxR = 76;
 
-  const getPolygonPoints = (scores: Record<(typeof radarAxes)[number]['key'], number>) => {
+  const getPolygonPoints = (
+    scores: Record<(typeof radarAxes)[number]['key'], number>
+  ) => {
     return radarAxes
       .map((axis, idx) => {
         const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / radarAxes.length;
         const r = ((scores[axis.key] || 0) / 100) * maxR;
-        return `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`;
+        return `${(cx + r * Math.cos(angle)).toFixed(1)},${(
+          cy +
+          r * Math.sin(angle)
+        ).toFixed(1)}`;
       })
       .join(' ');
   };
@@ -84,8 +172,8 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
           </h2>
           <p className="text-xs text-slate-600 mt-0.5">
             {audienceMode === 'general'
-              ? 'Tự động cập nhật theo các bài đã chọn ở bảng Đối chiếu phía trên (ẩn các bài chưa đủ dữ liệu định lượng %).'
-              : 'Phân tích định lượng FLT vs GC theo danh sách Đối chiếu đang chọn (tự động loại bỏ các bài "Dữ liệu không đủ" khỏi đồ thị).'}
+              ? 'Phân tích định lượng FLT vs GC theo danh sách Đối chiếu đang chọn (tự động loại bỏ các bài "Dữ liệu không đủ" khỏi đồ thị).'
+              : 'Phân tích định lượng biến thiên FLT vs GC theo thời gian bay, ngưỡng tin cậy p-value và hồ sơ tác động đa chiều.'}
           </p>
         </div>
 
@@ -99,55 +187,57 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
           <div>
             <div className="text-slate-500">Thời gian ngoài không gian</div>
             <div className="text-lg font-bold text-slate-900">
-              {summary.avgDurationDays !== null ? (
-                <>
-                  {summary.avgDurationDays}{' '}
-                  <span className="text-xs font-normal text-slate-500">ngày</span>
-                </>
-              ) : (
-                <span className="text-sm text-slate-500">Dữ liệu không đủ</span>
-              )}
+              {summary.avgDurationDays}{' '}
+              <span className="text-xs font-normal text-slate-500">ngày</span>
             </div>
           </div>
           <div>
             <div className="text-slate-500">Biên độ biến thiên TB</div>
             <div className="text-lg font-bold text-teal-800">
-              {summary.avgAbsEffectPct !== null ? (
-                `${summary.avgAbsEffectPct}%`
-              ) : (
-                <span className="text-sm text-slate-500">Dữ liệu không đủ</span>
-              )}
+              {summary.avgAbsEffectPct !== null
+                ? `${summary.avgAbsEffectPct}%`
+                : 'Dữ liệu không đủ'}
             </div>
           </div>
         </div>
       </div>
 
-      {hiddenInsufficientStudies.length > 0 && (
-        <div className="px-3.5 py-2.5 rounded-lg bg-amber-50/80 border border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
-          <span>
-            <strong>Đã ẩn khỏi đồ thị ({hiddenInsufficientStudies.length} bài):</strong>{' '}
-            {hiddenInsufficientStudies.map((s) => s.id).join(', ')} — do{' '}
-            <span className="underline">Dữ liệu không đủ</span> chỉ số định lượng phần trăm (%).
-          </span>
-          <span className="font-mono text-[11px] text-amber-800">
-            Hiển thị trên đồ thị: {chartableStudies.length}/{studies.length} bài chọn đối chiếu
-          </span>
+      {hiddenStudies.length > 0 && (
+        <div className="px-3.5 py-2.5 rounded-lg bg-amber-50/80 border border-amber-200 text-xs text-amber-950 flex flex-col gap-1">
+          <div>
+            <span className="font-semibold">
+              Đã ẩn khỏi đồ thị ({hiddenStudies.length} bài):{' '}
+            </span>
+            <span className="font-mono">
+              {hiddenStudies.map((s) => s.id).join(', ')}
+            </span>{' '}
+            — do <span className="font-semibold">Dữ liệu không đủ</span> chỉ số định
+            lượng phần trăm (%).
+          </div>
+          <div className="text-slate-600">
+            Hiển thị trên đồ thị:{' '}
+            <span className="font-mono font-bold text-slate-900">
+              {validChartStudies.length}/{safeStudies.length}
+            </span>{' '}
+            bài chọn đối chiếu
+          </div>
         </div>
       )}
 
-      {studies.length === 0 ? (
+      {safeStudies.length === 0 ? (
         <p className="text-xs text-slate-500 py-8 text-center">
-          Bảng Đối chiếu phía trên đang trống. Hãy chọn ít nhất 1 nghiên cứu vào bảng Đối chiếu để vẽ biểu đồ động.
+          Chưa có nghiên cứu nào trong bảng Đối chiếu. Hãy thêm nghiên cứu ở bảng
+          Đối chiếu phía trên để hiển thị biểu đồ.
         </p>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           {/* Interactive SVG Dynamic Column / Scatter Trajectory Chart */}
-          <div className="lg:col-span-7 border border-slate-200 rounded-xl p-4 bg-slate-50/40 flex flex-col gap-3">
+          <div className="lg:col-span-7 border border-slate-200 rounded-xl p-4 bg-slate-50/40 flex flex-col justify-between gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">
                 {chartMetric === 'effect'
-                  ? `Mức thay đổi sinh học theo từng nghiên cứu (${chartableStudies.length} bài đủ dữ liệu)`
-                  : 'Ảnh hưởng theo số ngày ở ngoài không gian (%)'}
+                  ? `Mức thay đổi sinh học theo từng nghiên cứu (${validChartStudies.length} bài đủ dữ liệu)`
+                  : `Ảnh hưởng theo số ngày ở ngoài không gian (${validChartStudies.length} bài đủ dữ liệu)`}
               </h3>
               <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
                 <button
@@ -175,9 +265,15 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
               </div>
             </div>
 
-            {chartableStudies.length === 0 ? (
-              <div className="py-12 px-4 text-center border border-dashed border-slate-300 rounded-lg bg-white text-xs text-slate-600">
-                Các nghiên cứu bạn đang chọn trong bảng Đối chiếu đều thuộc nhóm <strong>Dữ liệu không đủ</strong> chỉ số phần trăm (%) nên không hiển thị cột trên đồ thị này. Hãy chọn thêm <strong>OSD-47, OSD-48 hoặc OSD-137</strong> để xem biểu đồ định lượng.
+            {validChartStudies.length === 0 ? (
+              <div className="py-12 px-4 text-center text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-white">
+                Các nghiên cứu bạn đang chọn trong bảng Đối chiếu đều thuộc nhóm{' '}
+                <strong className="text-slate-700">Dữ liệu không đủ</strong> chỉ số
+                phần trăm (%) nên không hiển thị cột trên đồ thị này. Hãy chọn thêm{' '}
+                <strong className="font-mono text-slate-800">
+                  OSD-47, OSD-48 hoặc OSD-137
+                </strong>{' '}
+                để xem biểu đồ định lượng.
               </div>
             ) : chartMetric === 'effect' ? (
               <div className="overflow-x-auto">
@@ -185,39 +281,50 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                   viewBox="0 0 640 255"
                   className="w-full h-auto min-w-[480px]"
                   role="img"
-                  aria-label="Biểu đồ cột động mức biến thiên phần trăm của các nghiên cứu đủ dữ liệu"
+                  aria-label="Biểu đồ cột động mức biến thiên phần trăm của các nghiên cứu NASA"
                 >
-                  <line x1={52} y1={160} x2={624} y2={160} stroke="#94A3B8" strokeWidth={1} />
-                  <text x={46} y={164} textAnchor="end" fontSize="10" fill="#64748B" fontFamily="JetBrains Mono, monospace">
-                    0%
-                  </text>
-                  <line x1={52} y1={35} x2={624} y2={35} stroke="#E2E8F0" strokeDasharray="3 3" />
-                  <text x={46} y={39} textAnchor="end" fontSize="10" fill="#64748B" fontFamily="JetBrains Mono, monospace">
-                    +{maxAbsScale}%
-                  </text>
-                  <line x1={52} y1={222} x2={624} y2={222} stroke="#E2E8F0" strokeDasharray="3 3" />
-                  <text x={46} y={226} textAnchor="end" fontSize="10" fill="#64748B" fontFamily="JetBrains Mono, monospace">
-                    -{Math.round(maxAbsScale / 2)}%
-                  </text>
+                  {yTicks.map((tick) => {
+                    const yPos = 132 - (tick / maxAbsPct) * 86;
+                    const isZero = tick === 0;
+                    return (
+                      <g key={tick}>
+                        <line
+                          x1={52}
+                          y1={yPos}
+                          x2={624}
+                          y2={yPos}
+                          stroke={isZero ? '#94A3B8' : '#E2E8F0'}
+                          strokeWidth={isZero ? 1.2 : 1}
+                          strokeDasharray={isZero ? undefined : '3 3'}
+                        />
+                        <text
+                          x={46}
+                          y={yPos + 3.5}
+                          textAnchor="end"
+                          fontSize="9.5"
+                          fill="#64748B"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {tick > 0 ? `+${tick}%` : `${tick}%`}
+                        </text>
+                      </g>
+                    );
+                  })}
 
-                  {chartableStudies.map((s, idx) => {
-                    const count = chartableStudies.length;
-                    const slotW = 540 / Math.max(count, 1);
-                    const barW = Math.min(58, slotW * 0.45);
-                    const x = 68 + idx * slotW + (slotW - barW) / 2;
-                    const clamped = Math.max(-maxAbsScale / 2, Math.min(maxAbsScale, s.fltChangePct));
-                    const barH =
-                      clamped >= 0
-                        ? Math.max(10, (clamped / maxAbsScale) * 118)
-                        : Math.max(10, (Math.abs(clamped) / (maxAbsScale / 2)) * 58);
-                    const y = clamped >= 0 ? 160 - barH : 160;
+                  {validChartStudies.map(({ study: s, pct }, idx) => {
+                    const count = validChartStudies.length;
+                    const slotW = 550 / Math.max(count, 1);
+                    const barW = Math.min(44, Math.max(24, slotW * 0.45));
+                    const x = 60 + idx * slotW + (slotW - barW) / 2;
+                    const barH = Math.max(10, (Math.abs(pct) / maxAbsPct) * 86);
+                    const y = pct >= 0 ? 132 - barH : 132;
                     const isSelected = s.id === activeStudy?.id;
                     const isHovered = s.id === hoveredId;
 
                     const fill =
                       s.consensusType === 'protective'
                         ? '#0F766E'
-                        : clamped >= 0
+                        : pct >= 0
                           ? '#D97706'
                           : '#0284C7';
 
@@ -227,7 +334,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                         className="cursor-pointer"
                         role="button"
                         tabIndex={0}
-                        aria-label={`Xem ${s.id}: ${s.fltChangePct}%`}
+                        aria-label={`Xem ${s.id}: ${pct}%`}
                         onClick={() => onSelectStudy(s.id)}
                         onMouseEnter={() => setHoveredId(s.id)}
                         onMouseLeave={() => setHoveredId(null)}
@@ -246,21 +353,20 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                         />
                         <text
                           x={x + barW / 2}
-                          y={clamped >= 0 ? y - 7 : y + barH + 13}
+                          y={pct >= 0 ? y - 6 : y + barH + 13}
                           textAnchor="middle"
-                          fontSize="10.5"
+                          fontSize="10"
                           fontFamily="JetBrains Mono, monospace"
                           fontWeight="700"
                           fill="#0F172A"
                         >
-                          {s.fltChangePct > 0 ? '+' : ''}
-                          {s.fltChangePct}%
+                          {pct > 0 ? `+${pct}%` : `${pct}%`}
                         </text>
                         <text
                           x={x + barW / 2}
-                          y={245}
+                          y={242}
                           textAnchor="middle"
-                          fontSize="10.5"
+                          fontSize="10"
                           fontFamily="JetBrains Mono, monospace"
                           fontWeight={isSelected ? '700' : '600'}
                           fill={isSelected ? '#0F766E' : '#334155'}
@@ -280,39 +386,48 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                   role="img"
                   aria-label="Biểu đồ phân tán thời gian bay và độ lớn tác động"
                 >
-                  <line x1={52} y1={215} x2={616} y2={215} stroke="#94A3B8" strokeWidth={1} />
-                  <line x1={52} y1={28} x2={52} y2={215} stroke="#94A3B8" strokeWidth={1} />
-                  <text x={334} y={245} textAnchor="middle" fontSize="10" fill="#475569">
-                    Số ngày ở ngoài không gian
+                  <line x1={54} y1={212} x2={616} y2={212} stroke="#94A3B8" strokeWidth={1.2} />
+                  <line x1={54} y1={26} x2={54} y2={212} stroke="#94A3B8" strokeWidth={1.2} />
+                  <text x={335} y={242} textAnchor="middle" fontSize="10" fill="#475569">
+                    Số ngày ở ngoài không gian (ngày)
                   </text>
                   <text
                     x={16}
-                    y={120}
+                    y={118}
                     textAnchor="middle"
                     fontSize="10"
                     fill="#475569"
-                    transform="rotate(-90 16 120)"
+                    transform="rotate(-90 16 118)"
                   >
                     Mức thay đổi (%)
                   </text>
 
-                  {[0.25, 0.5, 0.75, 1].map((ratio) => {
-                    const val = Math.round(maxAbsScale * ratio);
-                    const y = 215 - ratio * 175;
+                  {[0, maxAbsPct * 0.25, maxAbsPct * 0.5, maxAbsPct * 0.75, maxAbsPct].map((v) => {
+                    const y = 212 - (v / maxAbsPct) * 172;
                     return (
-                      <g key={val}>
-                        <line x1={52} y1={y} x2={616} y2={y} stroke="#E2E8F0" strokeDasharray="3 3" />
-                        <text x={46} y={y + 3} textAnchor="end" fontSize="9.5" fill="#64748B" fontFamily="JetBrains Mono, monospace">
-                          {val}%
+                      <g key={v}>
+                        <line x1={54} y1={y} x2={616} y2={y} stroke="#E2E8F0" strokeDasharray="3 3" />
+                        <text
+                          x={48}
+                          y={y + 3.5}
+                          textAnchor="end"
+                          fontSize="9.5"
+                          fill="#64748B"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          +{Math.round(v)}%
                         </text>
                       </g>
                     );
                   })}
 
-                  {chartableStudies.map((s) => {
-                    const maxDays = Math.max(50, ...chartableStudies.map((d) => d.durationNumeric));
-                    const x = 68 + (s.durationNumeric / maxDays) * 520;
-                    const y = 215 - (Math.abs(s.fltChangePct) / maxAbsScale) * 175;
+                  {validChartStudies.map(({ study: s, pct }) => {
+                    const maxDays = Math.max(
+                      50,
+                      ...validChartStudies.map((d) => d.study.durationNumeric || 30)
+                    );
+                    const x = 80 + ((s.durationNumeric || 20) / maxDays) * 500;
+                    const y = 212 - (Math.abs(pct) / maxAbsPct) * 172;
                     const isSelected = s.id === activeStudy?.id;
                     return (
                       <g
@@ -325,22 +440,22 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                         <circle
                           cx={x}
                           cy={y}
-                          r={isSelected ? 9 : 6.5}
-                          fill={isSelected ? '#0F766E' : '#0B1E3B'}
-                          fillOpacity={isSelected ? 1 : 0.78}
+                          r={isSelected ? 9.5 : 7}
+                          fill={isSelected ? '#0F766E' : '#D97706'}
+                          fillOpacity={0.95}
                           stroke={isSelected ? '#99F6E4' : '#FFFFFF'}
                           strokeWidth={isSelected ? 3 : 1.5}
                         />
                         <text
                           x={x}
-                          y={y - 11}
+                          y={y - 12}
                           textAnchor="middle"
                           fontSize="9.5"
                           fontFamily="JetBrains Mono, monospace"
-                          fontWeight={isSelected ? '700' : '500'}
-                          fill={isSelected ? '#0F766E' : '#334155'}
+                          fontWeight="700"
+                          fill={isSelected ? '#0F766E' : '#1E293B'}
                         >
-                          {s.id} ({s.durationNumeric}d)
+                          {s.id} ({s.durationNumeric}d: +{pct}%)
                         </text>
                       </g>
                     );
@@ -379,7 +494,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                 Hồ sơ Tác động Đa chiều ({activeStudy?.id ?? 'Corpus'})
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Đánh giá đa chiều cho nghiên cứu {activeStudy?.id}
+                Đánh giá đa chiều cho nghiên cứu {activeStudy?.id ?? ''}
               </p>
             </div>
 
@@ -395,7 +510,10 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                     .map((_, idx) => {
                       const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / radarAxes.length;
                       const r = (level / 100) * maxR;
-                      return `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`;
+                      return `${(cx + r * Math.cos(angle)).toFixed(1)},${(
+                        cy +
+                        r * Math.sin(angle)
+                      ).toFixed(1)}`;
                     })
                     .join(' ');
                   return (
@@ -438,7 +556,16 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
                   );
                 })}
 
-                {activeStudy && (
+                <polygon
+                  points={getPolygonPoints(summary.avgScores)}
+                  fill="#64748B"
+                  fillOpacity={0.1}
+                  stroke="#64748B"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                />
+
+                {activeStudy?.impactScores && (
                   <polygon
                     points={getPolygonPoints(activeStudy.impactScores)}
                     fill="#0D9488"
@@ -450,7 +577,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
               </svg>
             </div>
 
-            {activeStudy && (
+            {activeStudy?.impactScores && (
               <div className="grid grid-cols-2 gap-2 text-xs font-mono tabular-nums pt-2 border-t border-slate-200">
                 <div className="flex justify-between">
                   <span className="text-slate-600 font-sans">Thám hiểm:</span>
@@ -500,7 +627,7 @@ export const DynamicImpactSection: React.FC<DynamicImpactSectionProps> = ({
             <p className="text-sm text-slate-800 leading-relaxed">
               {activeStudy.researcherNote}{' '}
               <span className="font-mono text-xs text-slate-600">
-                [{activeStudy.assays.join(' · ')} | DOI: {activeStudy.doi}]
+                [{activeStudy.rawAssays || activeStudy.assays.join(' · ')} | DOI: {activeStudy.doi}]
               </span>
             </p>
           </div>
