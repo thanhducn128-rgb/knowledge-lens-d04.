@@ -1,245 +1,423 @@
-import React, { useState, useMemo, useEffect } from "react";
-import { Send, Sparkles, ExternalLink, Check, Plus, FileText, BookOpen } from "lucide-react";
-import { NASA_STUDIES, NasaStudy } from "./data/nasaStudies";
-import { CorpusExplorer } from "./components/CorpusExplorer";
-import { DistributionChartsSection } from "./components/DistributionChartsSection";
-import { EvidenceMap } from "./components/EvidenceMap";
-import { EvidenceComparison } from "./components/EvidenceComparison";
-import { DynamicImpactSection } from "./components/DynamicImpactSection";
+import React, { useState, useMemo, useEffect, Component, ErrorInfo, ReactNode } from 'react';
+import {
+  NASA_STUDIES,
+  ORGANISM_OPTIONS,
+  TISSUE_OPTIONS,
+  CONDITION_OPTIONS,
+  NasaStudy,
+  FilterState,
+} from './data/nasaStudies';
+import { CorpusExplorer } from './components/CorpusExplorer';
+import { DistributionChartsSection } from './components/DistributionChartsSection';
+import { EvidenceMap } from './components/EvidenceMap';
+import { EvidenceComparison } from './components/EvidenceComparison';
+import { DynamicImpactSection } from './components/DynamicImpactSection';
+import {
+  BookOpen,
+  ExternalLink,
+  CheckCircle2,
+  Sparkles,
+  Send,
+  Layers,
+  Database,
+  AlertTriangle,
+  Bot,
+  User,
+  Loader2,
+} from 'lucide-react';
+
+interface ErrorBoundaryProps {
+  children: ReactNode;
+  fallbackTitle?: string;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  errorMsg: string;
+}
+
+class SectionErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, errorMsg: '' };
+  }
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, errorMsg: error.message || 'Lỗi hiển thị giao diện' };
+  }
+
+  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    console.error('SectionErrorBoundary caught error:', error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs">
+          <div className="font-semibold flex items-center gap-1.5 mb-1">
+            <AlertTriangle className="w-4 h-4 text-amber-600" />
+            {this.props.fallbackTitle || 'Thành phần đang tải lại dữ liệu'}
+          </div>
+          <p className="text-amber-700">{this.state.errorMsg}</p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 interface ChatMessage {
-  role: "user" | "assistant";
+  id: string;
+  role: 'user' | 'assistant';
   content: string;
   isError?: boolean;
 }
 
+function RealGeminiAssistant({
+  filteredStudies,
+  selectedStudy,
+}: {
+  filteredStudies: NasaStudy[];
+  selectedStudy: NasaStudy;
+}) {
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: 'welcome',
+      role: 'assistant',
+      content: `Xin chào! Tôi là Trợ lý AI Phân tích Dữ liệu NASA OSDR (kết nối Gemini API). Hãy đặt câu hỏi về nhóm ${filteredStudies.length} nghiên cứu đang lọc hoặc nghiên cứu ${selectedStudy.osdId} bạn đang chọn.`,
+    },
+  ]);
+  const [input, setInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+
+  const suggestions = [
+    'Tóm tắt tác động của vi trọng lực trong nhóm nghiên cứu đang lọc?',
+    'So sánh mức độ tích tụ mỡ gan giữa OSD-47, OSD-48 và OSD-137?',
+    'Những nghiên cứu nào trong nhóm này còn thiếu chỉ số thống kê?',
+  ];
+
+  const handleSend = async (textToSend?: string) => {
+    const query = (textToSend ?? input).trim();
+    if (!query || isLoading) return;
+
+    const userMsg: ChatMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      content: query,
+    };
+    setMessages((prev) => [...prev, userMsg]);
+    if (!textToSend) setInput('');
+    setIsLoading(true);
+
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: query,
+          question: query,
+          selectedStudyId: selectedStudy.osdId,
+          filteredStudyIds: filteredStudies.map((s) => s.osdId),
+          context: {
+            selectedStudy,
+            filteredStudies,
+            allStudies: NASA_STUDIES,
+          },
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          data.error ||
+            data.message ||
+            `Lỗi máy chủ (${response.status}). Kiểm tra lại GEMINI_API_KEY trên Render.`
+        );
+      }
+
+      const replyText =
+        data.reply || data.answer || data.text || data.response || 'Không nhận được nội dung phản hồi.';
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          content: replyText,
+        },
+      ]);
+    } catch (err: any) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `e-${Date.now()}`,
+          role: 'assistant',
+          isError: true,
+          content: `Lỗi kết nối AI: ${
+            err?.message || 'Không thể kết nối tới máy chủ /api/chat. Vui lòng kiểm tra GEMINI_API_KEY trên Render.'
+          }`,
+        },
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col">
+      <div className="flex items-start justify-between gap-2 mb-3">
+        <div>
+          <h3 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
+            <Sparkles className="w-4 h-4 text-teal-600" />
+            4. AI Research Assistant
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Tổng hợp tri thức có dẫn chiếu mã OSD & DOI gốc
+          </p>
+        </div>
+        <span className="px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-700 text-xs font-semibold shrink-0">
+          {filteredStudies.length} nguồn
+        </span>
+      </div>
+
+      <div className="flex flex-col gap-1.5 mb-3">
+        {suggestions.map((q, idx) => (
+          <button
+            key={idx}
+            type="button"
+            disabled={isLoading}
+            onClick={() => handleSend(q)}
+            className="text-left text-xs px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-teal-50 text-slate-700 hover:text-teal-800 border border-slate-200 hover:border-teal-200 transition-colors disabled:opacity-50"
+          >
+            {q}
+          </button>
+        ))}
+      </div>
+
+      <div className="h-[230px] overflow-y-auto space-y-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 mb-3">
+        {messages.map((m) => (
+          <div
+            key={m.id}
+            className={`flex items-start gap-2 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+          >
+            {m.role === 'assistant' && (
+              <div
+                className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                  m.isError ? 'bg-rose-100 text-rose-600' : 'bg-teal-100 text-teal-700'
+                }`}
+              >
+                <Bot className="w-3.5 h-3.5" />
+              </div>
+            )}
+            <div
+              className={`max-w-[85%] rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap ${
+                m.role === 'user'
+                  ? 'bg-slate-900 text-white font-medium'
+                  : m.isError
+                  ? 'bg-rose-50 border border-rose-200 text-rose-800'
+                  : 'bg-white border border-slate-200 text-slate-800 shadow-2xs'
+              }`}
+            >
+              {m.content}
+            </div>
+            {m.role === 'user' && (
+              <div className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+                <User className="w-3.5 h-3.5" />
+              </div>
+            )}
+          </div>
+        ))}
+        {isLoading && (
+          <div className="flex items-center gap-2 text-xs text-teal-700 px-2 py-1">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            Đang tổng hợp dữ liệu từ Gemini AI...
+          </div>
+        )}
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSend();
+        }}
+        className="flex items-center gap-2"
+      >
+        <input
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          disabled={isLoading}
+          placeholder="Hỏi về chỉ số gen, lipid, cơ xương..."
+          className="flex-1 text-xs px-3 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:border-teal-600 bg-white text-slate-800 disabled:bg-slate-100"
+        />
+        <button
+          type="submit"
+          disabled={isLoading || !input.trim()}
+          className="px-3.5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 text-white text-xs font-semibold flex items-center gap-1 transition-colors shrink-0"
+        >
+          <Send className="w-3.5 h-3.5" />
+          Gửi
+        </button>
+      </form>
+    </div>
+  );
+}
+
 export function App() {
-  const [audienceMode, setAudienceMode] = useState<"general" | "researcher">("researcher");
-  const [selectedOrganism, setSelectedOrganism] = useState<string>("Mus musculus");
-  const [selectedTissue, setSelectedTissue] = useState<string>("ALL");
-  const [selectedCondition, setSelectedCondition] = useState<string>("ALL");
-  const [searchQuery, setSearchQuery] = useState<string>("");
+  const defaultOrganism =
+    (ORGANISM_OPTIONS && ORGANISM_OPTIONS.length > 0 && ORGANISM_OPTIONS[0].value) ||
+    'Mus musculus';
+
+  const [filter, setFilter] = useState<FilterState>({
+    organism: defaultOrganism,
+    tissue: 'ALL',
+    condition: 'ALL',
+    search: '',
+  });
+
+  const [audienceMode, setAudienceMode] = useState<'general' | 'researcher'>('researcher');
+
+  const safeStudies = useMemo(() => (Array.isArray(NASA_STUDIES) ? NASA_STUDIES : []), []);
 
   const filteredStudies = useMemo(() => {
-    return NASA_STUDIES.filter((study) => {
-      if (selectedOrganism && study.organism !== selectedOrganism) return false;
-      if (selectedTissue !== "ALL" && study.tissue !== selectedTissue) return false;
-      if (selectedCondition !== "ALL") {
-        const cond = (study as any).condition || "FLT vs GC";
-        if (cond !== selectedCondition) return false;
-      }
-      if (searchQuery.trim() !== "") {
-        const q = searchQuery.toLowerCase().trim();
+    return safeStudies.filter((study) => {
+      if (!study) return false;
+      if (filter.organism && study.organism !== filter.organism) return false;
+      if (filter.tissue && filter.tissue !== 'ALL' && study.tissue !== filter.tissue) return false;
+      if (filter.condition && filter.condition !== 'ALL' && study.condition !== filter.condition)
+        return false;
+      if (filter.search && filter.search.trim() !== '') {
+        const q = filter.search.toLowerCase().trim();
         const haystack = [
-          study.id,
-          (study as any).osdId,
+          study.osdId,
+          study.gldsId,
           study.mission,
-          study.organism,
-          study.tissue,
           study.title,
-          (study as any).mechanismSummary,
-          (study as any).primaryMetric,
+          study.organism,
+          study.organismVi,
+          study.tissue,
+          study.tissueVi,
+          study.keyFinding,
+          study.mechanismNote,
+          ...(study.assays || []),
         ]
           .filter(Boolean)
-          .join(" ")
+          .join(' ')
           .toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
     });
-  }, [selectedOrganism, selectedTissue, selectedCondition, searchQuery]);
+  }, [safeStudies, filter]);
 
-  const [selectedStudyId, setSelectedStudyId] = useState<string>(() => NASA_STUDIES[0]?.id || "OSD-47");
-  const [comparedIds, setComparedIds] = useState<string[]>(() =>
-    NASA_STUDIES.filter((s) => s.organism === "Mus musculus")
-      .slice(0, 3)
-      .map((s) => s.id)
-  );
+  const [selectedStudyId, setSelectedStudyId] = useState<string>(() => {
+    const first = safeStudies.find((s) => s.organism === defaultOrganism) || safeStudies[0];
+    return first ? first.osdId : 'OSD-47';
+  });
 
-  useEffect(() => {
-    if (filteredStudies.length === 0) return;
-    const stillVisible = filteredStudies.some((s) => s.id === selectedStudyId);
-    if (!stillVisible) {
-      setSelectedStudyId(filteredStudies[0].id);
-    }
-  }, [filteredStudies, selectedStudyId]);
+  const [comparedIds, setComparedIds] = useState<string[]>(() => {
+    const initial = safeStudies.filter((s) => s.organism === defaultOrganism).slice(0, 3);
+    return initial.map((s) => s.osdId);
+  });
 
-  const handleOrganismChange = (org: string) => {
-    setSelectedOrganism(org);
-    setSelectedTissue("ALL");
-    const matching = NASA_STUDIES.filter((s) => s.organism === org);
-    if (matching.length > 0) {
-      setSelectedStudyId(matching[0].id);
-      setComparedIds(matching.slice(0, 3).map((s) => s.id));
-    } else {
-      setComparedIds([]);
-    }
-  };
-
-  const selectedStudy: NasaStudy = useMemo(() => {
-    return (
-      filteredStudies.find((s) => s.id === selectedStudyId) ||
-      NASA_STUDIES.find((s) => s.id === selectedStudyId) ||
-      filteredStudies[0] ||
-      NASA_STUDIES[0]
-    );
-  }, [filteredStudies, selectedStudyId]);
-
-  const comparedStudies = useMemo(() => {
-    return comparedIds
-      .map((id) => NASA_STUDIES.find((s) => s.id === id))
-      .filter((s): s is NasaStudy => Boolean(s));
-  }, [comparedIds]);
-
-  const handleAddCompare = (id: string) => {
-    setComparedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-  };
-
-  const handleRemoveCompare = (id: string) => {
-    setComparedIds((prev) => prev.filter((item) => item !== id));
-  };
-
-  const handleToggleCompare = (id: string) => {
-    setComparedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
-  const handleAddAllFiltered = () => {
-    setComparedIds((prev) => {
-      const set = new Set(prev);
-      filteredStudies.forEach((s) => set.add(s.id));
-      return Array.from(set);
+  const handleFilterChange = (updater: FilterState | ((prev: FilterState) => FilterState)) => {
+    setFilter((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (!next || typeof next !== 'object') return prev;
+      if (next.organism !== prev.organism) {
+        const nextGroup = safeStudies.filter((s) => s.organism === next.organism);
+        if (nextGroup.length > 0) {
+          setSelectedStudyId(nextGroup[0].osdId);
+          setComparedIds(nextGroup.slice(0, 3).map((s) => s.osdId));
+        }
+        return {
+          ...next,
+          tissue: 'ALL',
+        };
+      }
+      return next;
     });
   };
 
-  const handleClearCompare = () => {
-    setComparedIds([]);
-  };
-
-  // AI Research Assistant State (Connected to /api/chat -> Gemini API)
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: "assistant",
-      content:
-        "Xin chào! Tôi là Trợ lý AI Phân tích Dữ liệu NASA OSDR (kết nối Gemini API). Hãy đặt câu hỏi về nhóm nghiên cứu đang lọc hoặc bất kỳ mã OSD nào.",
-    },
-  ]);
-  const [chatInput, setChatInput] = useState<string>("");
-  const [isSending, setIsSending] = useState<boolean>(false);
-
-  const sendQuestion = async (questionText: string) => {
-    const trimmed = questionText.trim();
-    if (!trimmed || isSending) return;
-
-    setMessages((prev) => [...prev, { role: "user", content: trimmed }]);
-    setChatInput("");
-    setIsSending(true);
-
-    try {
-      const contextPayload = {
-        activeOrganism: selectedOrganism,
-        activeTissue: selectedTissue,
-        selectedStudy: selectedStudy
-          ? {
-              id: selectedStudy.id,
-              mission: selectedStudy.mission,
-              organism: selectedStudy.organism,
-              tissue: selectedStudy.tissue,
-              fltChangePct: (selectedStudy as any).fltChangePct ?? null,
-              pValue: (selectedStudy as any).pValue ?? null,
-              mechanismSummary: (selectedStudy as any).mechanismSummary,
-              doi: (selectedStudy as any).doi,
-            }
-          : null,
-        filteredStudiesSummary: filteredStudies.map((s: any) => ({
-          id: s.id,
-          mission: s.mission,
-          organism: s.organism,
-          tissue: s.tissue,
-          durationDays: s.durationDays,
-          fltChangePct: s.fltChangePct ?? null,
-          pValue: s.pValue ?? null,
-          mechanismSummary: s.mechanismSummary,
-          doi: s.doi,
-        })),
-      };
-
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: trimmed,
-          context: contextPayload,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "assistant",
-            content:
-              data?.error ||
-              "Không thể kết nối tới Gemini API. Vui lòng kiểm tra lại GEMINI_API_KEY trong phần Environment trên Render.",
-            isError: true,
-          },
-        ]);
-      } else {
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "assistant",
-            content: data.reply || data.answer || "Đã nhận phản hồi từ hệ thống.",
-          },
-        ]);
+  useEffect(() => {
+    if (filteredStudies.length > 0) {
+      const stillExists = filteredStudies.some((s) => s.osdId === selectedStudyId);
+      if (!stillExists) {
+        setSelectedStudyId(filteredStudies[0].osdId);
       }
-    } catch (err: any) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: `Lỗi mạng khi gọi máy chủ AI: ${err?.message || "Vui lòng thử lại."}`,
-          isError: true,
-        },
-      ]);
-    } finally {
-      setIsSending(false);
     }
+  }, [filteredStudies, selectedStudyId]);
+
+  const selectedStudy = useMemo(() => {
+    return (
+      filteredStudies.find((s) => s.osdId === selectedStudyId) ||
+      safeStudies.find((s) => s.osdId === selectedStudyId) ||
+      filteredStudies[0] ||
+      safeStudies[0]
+    );
+  }, [filteredStudies, safeStudies, selectedStudyId]);
+
+  const comparedStudies = useMemo(() => {
+    const filteredIds = new Set(filteredStudies.map((s) => s.osdId));
+    return comparedIds
+      .filter((id) => filteredIds.has(id))
+      .map((id) => safeStudies.find((s) => s.osdId === id))
+      .filter((s): s is NasaStudy => Boolean(s));
+  }, [comparedIds, filteredStudies, safeStudies]);
+
+  const handleToggleCompare = (osdId: string) => {
+    if (!osdId) return;
+    setComparedIds((prev) =>
+      prev.includes(osdId) ? prev.filter((id) => id !== osdId) : [...prev, osdId]
+    );
   };
 
-  const quickPrompts = [
-    "Tóm tắt tác động của vi trọng lực trong nhóm nghiên cứu đang lọc?",
-    "So sánh mức độ tích tụ mỡ gan giữa OSD-47, OSD-48 và OSD-137?",
-    "Những nghiên cứu nào trong nhóm này còn thiếu chỉ số thống kê?",
-  ];
+  const handleAddCompare = (osdId: string) => {
+    if (!osdId) return;
+    setComparedIds((prev) => (prev.includes(osdId) ? prev : [...prev, osdId]));
+  };
 
-  const isSelectedCompared = selectedStudy ? comparedIds.includes(selectedStudy.id) : false;
+  const handleRemoveCompare = (osdId: string) => {
+    setComparedIds((prev) => prev.filter((id) => id !== osdId));
+  };
+
+  const handleAddAllFiltered = () => {
+    const allFilteredIds = filteredStudies.map((s) => s.osdId);
+    setComparedIds((prev) => Array.from(new Set([...prev, ...allFilteredIds])));
+  };
+
+  const handleClearCompare = () => {
+    const filteredIds = new Set(filteredStudies.map((s) => s.osdId));
+    setComparedIds((prev) => prev.filter((id) => !filteredIds.has(id)));
+  };
+
+  const isSelectedCompared = selectedStudy ? comparedIds.includes(selectedStudy.osdId) : false;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans">
-      {/* Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-slate-900 text-white font-bold text-xs flex items-center justify-center tracking-wider">
+            <div className="w-9 h-9 rounded-xl bg-slate-900 text-white font-bold text-sm flex items-center justify-center shadow-xs">
               KL
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-bold text-sm text-slate-900">Knowledge Lens</span>
-                <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-teal-50 text-teal-700 border border-teal-200">
+                <span className="font-bold text-slate-900 text-base tracking-tight">
+                  Knowledge Lens
+                </span>
+                <span className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-teal-50 text-teal-700 border border-teal-200">
                   NASA OSDR · D04
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 hidden sm:block">
-                Hệ thống Khai phá &amp; Tổng hợp Tri thức Sinh học Không gian
+              <p className="text-xs text-slate-500 hidden sm:block">
+                Hệ thống Khai phá & Tổng hợp Tri thức Sinh học Không gian
               </p>
             </div>
           </div>
 
-          <nav className="hidden lg:flex items-center gap-5 text-xs font-medium text-slate-600">
+          <nav className="hidden lg:flex items-center gap-6 text-xs font-semibold text-slate-600">
             <a href="#distribution-section" className="hover:text-teal-700 transition-colors">
               Phân bố dữ liệu
             </a>
@@ -249,7 +427,7 @@ export function App() {
             <a href="#comparison-section" className="hover:text-teal-700 transition-colors">
               Đối chiếu nghiên cứu
             </a>
-            <a href="#dynamic-impact-section" className="hover:text-teal-700 transition-colors">
+            <a href="#dynamic-chart-section" className="hover:text-teal-700 transition-colors">
               Biểu đồ động
             </a>
             <a href="#ai-assistant-section" className="hover:text-teal-700 transition-colors">
@@ -257,25 +435,25 @@ export function App() {
             </a>
           </nav>
 
-          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
             <button
               type="button"
-              onClick={() => setAudienceMode("general")}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
-                audienceMode === "general"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+              onClick={() => setAudienceMode('general')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                audienceMode === 'general'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Người dùng phổ thông
             </button>
             <button
               type="button"
-              onClick={() => setAudienceMode("researcher")}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
-                audienceMode === "researcher"
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+              onClick={() => setAudienceMode('researcher')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                audienceMode === 'researcher'
+                  ? 'bg-white text-teal-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               Nhà nghiên cứu
@@ -284,260 +462,188 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-5 space-y-5">
-        {/* Row 1: Corpus Explorer (Left) + Distribution Donut Charts (Right) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* HÀNG 1: Corpus Explorer (Trái) + Thống kê Phân bố 4 biểu đồ tròn (Phải) */}
+        <section id="distribution-section" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-3">
-            <CorpusExplorer
-              studies={filteredStudies}
-              allStudies={NASA_STUDIES}
-              selectedOrganism={selectedOrganism}
-              onOrganismChange={handleOrganismChange}
-              selectedTissue={selectedTissue}
-              onTissueChange={setSelectedTissue}
-              selectedCondition={selectedCondition}
-              onConditionChange={setSelectedCondition}
-              searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
-              selectedStudyId={selectedStudy?.id}
-              onSelectStudy={setSelectedStudyId}
-              comparedIds={comparedIds}
-              onToggleCompare={handleToggleCompare}
-            />
-          </div>
-
-          <div id="distribution-section" className="lg:col-span-9">
-            <DistributionChartsSection
-              studies={filteredStudies}
-              filteredStudies={filteredStudies}
-              selectedStudyId={selectedStudy?.id}
-              onSelectStudy={setSelectedStudyId}
-            />
-          </div>
-        </div>
-
-        {/* Row 2 & 3: Left Column (Evidence Map + Comparison Table) | Right Column (Source Trace + AI Assistant) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left 8 Columns */}
-          <div className="lg:col-span-8 space-y-5 min-w-0">
-            <div id="evidence-map-section">
-              <EvidenceMap
+            <SectionErrorBoundary fallbackTitle="1. Corpus Explorer">
+              <CorpusExplorer
                 studies={filteredStudies}
                 filteredStudies={filteredStudies}
-                selectedStudy={selectedStudy}
-                study={selectedStudy}
+                allStudies={safeStudies}
+                filter={filter}
+                filters={filter}
+                onFilterChange={handleFilterChange}
+                onChangeFilter={handleFilterChange}
+                selectedStudyId={selectedStudy?.osdId || ''}
                 onSelectStudy={setSelectedStudyId}
-                audienceMode={audienceMode}
+                comparedIds={comparedIds}
+                onToggleCompare={handleToggleCompare}
+                organismOptions={ORGANISM_OPTIONS}
+                tissueOptions={TISSUE_OPTIONS}
+                conditionOptions={CONDITION_OPTIONS}
               />
+            </SectionErrorBoundary>
+          </div>
+
+          <div className="lg:col-span-9">
+            <SectionErrorBoundary fallbackTitle="Thống kê Phân bố Nhóm Nghiên cứu">
+              <DistributionChartsSection
+                studies={filteredStudies}
+                filteredStudies={filteredStudies}
+                selectedStudyId={selectedStudy?.osdId || ''}
+                onSelectStudy={setSelectedStudyId}
+              />
+            </SectionErrorBoundary>
+          </div>
+        </section>
+
+        {/* HÀNG 2 & 3: Cột trái (Đồ thị nghiên cứu + Bảng Đối chiếu) | Cột phải (Nghiên cứu gốc + Trợ lý AI) */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-8 space-y-6 min-w-0">
+            <div id="evidence-map-section">
+              <SectionErrorBoundary fallbackTitle="2. Đồ thị nghiên cứu">
+                <EvidenceMap
+                  studies={filteredStudies}
+                  filteredStudies={filteredStudies}
+                  selectedStudy={selectedStudy}
+                  selectedStudyId={selectedStudy?.osdId || ''}
+                  onSelectStudy={setSelectedStudyId}
+                  audienceMode={audienceMode}
+                />
+              </SectionErrorBoundary>
             </div>
 
-            <EvidenceComparison
-              comparedStudies={comparedStudies}
-              availableStudies={filteredStudies}
-              onAddStudy={handleAddCompare}
-              onRemoveStudy={handleRemoveCompare}
-              onAddAll={handleAddAllFiltered}
-              onClearAll={handleClearCompare}
-              selectedStudyId={selectedStudy?.id}
-              onSelectStudy={setSelectedStudyId}
-            />
+            <div id="comparison-section">
+              <SectionErrorBoundary fallbackTitle="3. Đối chiếu nghiên cứu đã chọn">
+                <EvidenceComparison
+                  studies={comparedStudies}
+                  selectedStudies={comparedStudies}
+                  comparedStudies={comparedStudies}
+                  availableStudies={filteredStudies}
+                  allFilteredStudies={filteredStudies}
+                  comparedIds={comparedIds}
+                  onAddStudy={handleAddCompare}
+                  onRemoveStudy={handleRemoveCompare}
+                  onToggleCompare={handleToggleCompare}
+                  onAddAll={handleAddAllFiltered}
+                  onClearAll={handleClearCompare}
+                  onSelectStudy={setSelectedStudyId}
+                  audienceMode={audienceMode}
+                />
+              </SectionErrorBoundary>
+            </div>
           </div>
 
-          {/* Right 4 Columns */}
-          <div className="lg:col-span-4 space-y-5">
-            {/* Source Trace Panel */}
+          <div className="lg:col-span-4 space-y-6">
             {selectedStudy && (
-              <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
                 <div className="flex items-start justify-between gap-2 mb-3">
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900">Nghiên cứu gốc</h3>
-                    <p className="text-xs text-slate-500">
-                      Truy vết {(selectedStudy as any).osdId || selectedStudy.id} · {selectedStudy.mission}
+                    <h3 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
+                      <BookOpen className="w-4 h-4 text-teal-600" />
+                      Nghiên cứu gốc
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Truy vết <span className="font-semibold text-teal-700">{selectedStudy.osdId}</span> ·{' '}
+                      {selectedStudy.mission}
                     </p>
                   </div>
+
                   <button
                     type="button"
-                    onClick={() => handleToggleCompare(selectedStudy.id)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                    onClick={() => handleToggleCompare(selectedStudy.osdId)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                       isSelectedCompared
-                        ? "bg-teal-50 text-teal-700 border-teal-200"
-                        : "bg-white text-slate-700 border-slate-300 hover:border-teal-500"
+                        ? 'bg-teal-50 border-teal-200 text-teal-700'
+                        : 'bg-slate-900 border-slate-900 text-white hover:bg-slate-800'
                     }`}
                   >
-                    {isSelectedCompared ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" /> Đang đối chiếu
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="w-3.5 h-3.5" /> Đối chiếu
-                      </>
-                    )}
+                    {isSelectedCompared ? '✓ Đang đối chiếu' : '+ Đối chiếu'}
                   </button>
                 </div>
 
-                <div className="space-y-2.5 text-xs">
+                <div className="space-y-2.5 text-xs border-t border-slate-100 pt-3">
                   <div>
-                    <span className="text-slate-400 font-medium block">Bài báo:</span>
-                    <p className="text-slate-800 font-medium leading-snug mt-0.5">
-                      {selectedStudy.title}
+                    <span className="text-slate-400 block mb-0.5">Bài báo:</span>
+                    <p className="font-semibold text-slate-800 leading-snug">
+                      {selectedStudy.journal} ({selectedStudy.year}) — {selectedStudy.title}
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100">
+                  <div className="grid grid-cols-3 gap-2 py-1">
                     <span className="text-slate-400">DOI:</span>
-                    <span className="col-span-2 text-slate-700 font-mono text-[11px] break-all text-right">
-                      {(selectedStudy as any).doi || "Dữ liệu không đủ"}
+                    <span className="col-span-2 font-mono text-[11px] text-slate-700 break-all">
+                      {selectedStudy.doi || 'Dữ liệu không đủ'}
                     </span>
-                  </div>
 
-                  <div className="grid grid-cols-3 gap-2">
                     <span className="text-slate-400">Vị trí:</span>
-                    <span className="col-span-2 text-slate-700 text-right">
-                      {(selectedStudy as any).primaryMetric || "OSDR Metadata"}
+                    <span className="col-span-2 text-slate-700">
+                      {selectedStudy.datasetLocation || 'Dữ liệu không đủ'}
                     </span>
-                  </div>
 
-                  <div className="grid grid-cols-3 gap-2">
                     <span className="text-slate-400">Mức sẵn có:</span>
-                    <span className="col-span-2 text-slate-700 text-right">
-                      {(selectedStudy as any).evidenceLevel || "Mức 2 (Metadata OSDR + Bài báo)"}
+                    <span className="col-span-2 text-slate-700 font-medium flex items-center gap-1">
+                      <Database className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                      {selectedStudy.availabilityLabel || selectedStudy.evidenceLevel}
                     </span>
                   </div>
 
-                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 mt-2">
-                    <span className="text-[11px] font-semibold text-slate-600 block mb-1">
-                      Cơ chế &amp; ghi chú nghiên cứu
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1 flex items-center gap-1">
+                      <Layers className="w-3 h-3 text-teal-600" />
+                      Cơ chế & ghi chú nghiên cứu
                     </span>
                     <p className="text-slate-700 leading-relaxed">
-                      {(selectedStudy as any).mechanismSummary || selectedStudy.summary}
+                      {selectedStudy.mechanismNote || selectedStudy.keyFinding}
                     </p>
                   </div>
 
-                  <a
-                    href={
-                      (selectedStudy as any).osdrUrl ||
-                      `https://osdr.nasa.gov/bio/repo/data/studies/${(selectedStudy as any).osdId || selectedStudy.id}`
-                    }
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs transition-colors"
-                  >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    Mở tài liệu gốc (OSDR / DOI)
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                  <div className="pt-1">
+                    <a
+                      href={selectedStudy.osdrUrl || `https://osdr.nasa.gov/bio/repo/data/studies/${selectedStudy.osdId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-2xs"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Mở tài liệu gốc (OSDR / DOI)
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
                 </div>
-              </section>
+              </div>
             )}
 
-            {/* 4. AI Research Assistant */}
-            <section
-              id="ai-assistant-section"
-              className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col"
-            >
-              <div className="flex items-start justify-between gap-2 mb-3">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                    <span>4. AI Research Assistant</span>
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Tổng hợp tri thức có dẫn chiếu mã OSD &amp; DOI gốc
-                  </p>
-                </div>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-50 text-teal-700 border border-teal-200">
-                  {filteredStudies.length} nguồn
-                </span>
-              </div>
-
-              <div className="space-y-1.5 mb-3">
-                {quickPrompts.map((prompt, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => sendQuestion(prompt)}
-                    disabled={isSending}
-                    className="w-full text-left px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-teal-400 hover:bg-teal-50/40 text-[11px] text-slate-700 transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-
-              <div className="h-[260px] overflow-y-auto space-y-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80 mb-3">
-                {messages.map((msg, i) => (
-                  <div
-                    key={i}
-                    className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-                  >
-                    <div
-                      className={`max-w-[88%] rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-line ${
-                        msg.role === "user"
-                          ? "bg-slate-900 text-white"
-                          : msg.isError
-                          ? "bg-rose-50 text-rose-700 border border-rose-200"
-                          : "bg-white text-slate-700 border border-slate-200 shadow-2xs"
-                      }`}
-                    >
-                      {msg.content}
-                    </div>
-                  </div>
-                ))}
-                {isSending && (
-                  <div className="flex justify-start">
-                    <div className="bg-white border border-slate-200 text-slate-500 rounded-xl px-3 py-2 text-xs flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-teal-600 animate-pulse" />
-                      Đang phân tích bằng Gemini AI...
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  sendQuestion(chatInput);
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  type="text"
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="Hỏi về chỉ số gen, lipid, cơ xương..."
-                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-teal-500"
+            <div id="ai-assistant-section">
+              <SectionErrorBoundary fallbackTitle="4. AI Research Assistant">
+                <RealGeminiAssistant
+                  filteredStudies={filteredStudies}
+                  selectedStudy={selectedStudy}
                 />
-                <button
-                  type="submit"
-                  disabled={isSending || !chatInput.trim()}
-                  className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  Gửi
-                </button>
-              </form>
-            </section>
+              </SectionErrorBoundary>
+            </div>
           </div>
-        </div>
+        </section>
 
-        {/* Row 4: Dynamic Impact Chart (Synchronized strictly with comparedStudies) */}
-        <div id="dynamic-impact-section">
-          <DynamicImpactSection
-            studies={comparedStudies}
-            filteredStudies={comparedStudies}
-            selectedStudy={selectedStudy}
-            onSelectStudy={setSelectedStudyId}
-            audienceMode={audienceMode}
-          />
-        </div>
+        {/* HÀNG 4: Biểu đồ Động cuối trang */}
+        <section id="dynamic-chart-section">
+          <SectionErrorBoundary fallbackTitle="Biểu đồ Động Kết quả Thí nghiệm">
+            <DynamicImpactSection
+              studies={comparedStudies}
+              comparedStudies={comparedStudies}
+              filteredStudies={filteredStudies}
+              selectedStudy={selectedStudy}
+              selectedStudyId={selectedStudy?.osdId || ''}
+              onSelectStudy={setSelectedStudyId}
+              audienceMode={audienceMode}
+            />
+          </SectionErrorBoundary>
+        </section>
       </main>
 
-      {/* Footer */}
       <footer className="max-w-[1440px] mx-auto px-4 sm:px-6 pb-8 pt-2 text-center">
-        <p className="text-xs font-medium text-slate-400">
-          Nhóm 7 - SAE1 - K71
-        </p>
+        <p className="text-xs font-medium text-slate-400">Nhóm 7 - SAE1 - K71</p>
       </footer>
     </div>
   );
