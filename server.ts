@@ -10,83 +10,83 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: "2mb" }));
 
-const SYSTEM_INSTRUCTION = `Bạn là Trợ lý Nghiên cứu Sinh học Không gian (Knowledge Lens AI Assistant) của Nhóm 7 - Lớp SAE1 - K71 (Thử thách NASA Space Apps D04: Build a Space Biology Knowledge Engine).
-Quy tắc trả lời:
-1. Trả lời bằng tiếng Việt tự nhiên, thông minh, mạch lạc và chuyên nghiệp. Nếu người dùng chào hỏi thông thường (như "hello", "xin chào"), hãy chào lại thân thiện, giới thiệu ngắn gọn khả năng phân tích 16 nghiên cứu NASA OSDR và gợi ý 1-2 câu hỏi thú vị.
-2. Khi phân tích khoa học, bám sát dữ liệu đã kiểm chứng được cung cấp trong ngữ cảnh (context):
-   - Nhóm nghiên cứu tích tụ lipid gan chuột (Oil Red O Positivity): OSD-47 (RR-1 CASIS, chuột C57BL/6, bay 21-22 ngày: tăng ~1.4 lần / +40.0%, p = 0.01), OSD-48 (RR-1 NASA, chuột C57BL/6J, bay 37 ngày: tăng ~3.0 lần / +200.0%, p = 0.03), OSD-137 (RR-3, chuột BALB/c, bay 39-42 ngày: tăng ~1.6 lần / +60.0%, p = 0.07 - xu hướng tăng).
-   - Các nghiên cứu khác trong tập 16 bộ dữ liệu (OSD-173, OSD-25, OSD-108, OSD-209, OSD-242, OSD-245, OSD-686 [đã đính chính từ mã lỗi OSD-886], OSD-104, OSD-103, OSD-530, OSD-38, OSD-120, OSD-427) chưa trích xuất đủ chỉ số định lượng phần trăm (%) và được gắn nhãn "Dữ liệu không đủ".
-3. Tuyệt đối trung thực khoa học: không bịa đặt số liệu p-value hoặc phần trăm cho các nghiên cứu đang ở trạng thái "Dữ liệu không đủ". Luôn trích dẫn kèm mã OSD-ID và DOI khi có.`;
-
 async function handleAiRequest(req: express.Request, res: express.Response) {
   try {
     const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+    const message = String(req.body?.message || req.body?.question || req.body?.prompt || "").trim();
+    const context = String(req.body?.context || "").trim();
+
+    if (!message) {
+      return res.status(400).json({ error: "Vui lòng nhập nội dung câu hỏi." });
+    }
+
     if (!apiKey) {
       return res.status(500).json({
-        error: "Chưa cấu hình biến môi trường GEMINI_API_KEY trên máy chủ Render.",
+        error: "Chưa cấu hình GEMINI_API_KEY trong phần Environment trên Render.",
       });
     }
 
-    const userMessage = String(req.body?.message || req.body?.question || req.body?.prompt || "").trim();
-    const contextData = req.body?.context ? JSON.stringify(req.body.context) : "";
-
-    if (!userMessage) {
-      return res.status(400).json({ error: "Nội dung câu hỏi trống." });
-    }
-
-    const combinedPrompt = contextData
-      ? `Dữ liệu ngữ cảnh đang hiển thị trên giao diện Knowledge Lens:\n${contextData}\n\nCâu hỏi của người dùng: ${userMessage}`
-      : userMessage;
+    const systemPrompt = [
+      "Bạn là Trợ lý AI Phân tích Dữ liệu Sinh học Không gian của dự án Knowledge Lens (Nhóm 7 - SAE1 - K71).",
+      "Hãy trả lời tự nhiên, thân thiện bằng tiếng Việt.",
+      "Nếu người dùng chào hỏi thông thường (như 'hello', 'xin chào'), hãy chào lại thân thiện và gợi ý họ hỏi về các nghiên cứu NASA OSDR đang hiển thị.",
+      "Nếu người dùng hỏi về dữ liệu nghiên cứu, hãy phân tích chính xác dựa trên dữ liệu NASA OSDR được cung cấp bên dưới, trích dẫn rõ mã OSD-ID, chỉ số (%), p-value và DOI.",
+      "Tuyệt đối trung thực: nếu nghiên cứu nào ghi 'Dữ liệu không đủ', phải nêu rõ là chưa đủ chỉ số định lượng, không được tự suy diễn số liệu.",
+      context ? `\nDỮ LIỆU NGHIÊN CỨU ĐANG LỌC TRÊN GIAO DIỆN:\n${context}` : "",
+    ].join("\n");
 
     const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
-    let replyText = "";
-    let lastError = "";
+    let lastError = "Không thể kết nối tới Gemini API.";
 
     for (const model of models) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: SYSTEM_INSTRUCTION }],
-          },
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: combinedPrompt }],
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const apiRes = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemPrompt }],
             },
-          ],
-          generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 1024,
-          },
-        }),
-      });
+            contents: [
+              {
+                role: "user",
+                parts: [{ text: message }],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.4,
+              maxOutputTokens: 1024,
+            },
+          }),
+        });
 
-      const data = await response.json();
-      if (response.ok && data?.candidates?.[0]?.content?.parts?.[0]?.text) {
-        replyText = data.candidates[0].content.parts[0].text;
-        break;
-      } else {
-        lastError = data?.error?.message || `HTTP ${response.status}`;
+        const data = await apiRes.json();
+        if (!apiRes.ok) {
+          lastError = data?.error?.message || `HTTP ${apiRes.status}`;
+          continue;
+        }
+
+        const reply =
+          data?.candidates?.[0]?.content?.parts
+            ?.map((p: { text?: string }) => p.text || "")
+            .join("")
+            .trim() || "";
+
+        if (reply) {
+          return res.json({ reply, answer: reply, text: reply, model });
+        }
+      } catch (err: any) {
+        lastError = err?.message || String(err);
       }
     }
 
-    if (!replyText) {
-      return res.status(502).json({
-        error: `Lỗi kết nối Gemini API: ${lastError}`,
-      });
-    }
-
-    return res.json({
-      reply: replyText,
-      answer: replyText,
-      text: replyText,
+    return res.status(502).json({
+      error: `Lỗi gọi Gemini API: ${lastError}`,
     });
   } catch (err: any) {
     return res.status(500).json({
-      error: `Lỗi máy chủ nội bộ: ${err?.message || "Không xác định"}`,
+      error: `Lỗi máy chủ nội bộ: ${err?.message || String(err)}`,
     });
   }
 }
@@ -95,7 +95,7 @@ app.post("/api/chat", handleAiRequest);
 app.post("/api/ask", handleAiRequest);
 app.post("/api/assistant", handleAiRequest);
 
-const distPath = path.join(__dirname, "dist");
+const distPath = path.resolve(__dirname, "dist");
 app.use(express.static(distPath));
 
 app.get("*", (_req, res) => {
