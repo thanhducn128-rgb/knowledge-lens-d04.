@@ -1,5 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode, useMemo, useState } from 'react';
-import { BookOpen, Search, Users, Microscope } from 'lucide-react';
+import { BookOpen, Microscope, Search, Users } from 'lucide-react';
 import { AiAssistant } from './components/AiAssistant';
 import { CorpusExplorer } from './components/CorpusExplorer';
 import { DistributionChartsSection } from './components/DistributionChartsSection';
@@ -11,7 +11,7 @@ import { AudienceMode, NASA_STUDIES } from './data/nasaStudies';
 import { filterStudies, StudyFilter } from './utils/knowledgeEngine';
 
 interface ErrorBoundaryProps {
-  name: string;
+  title: string;
   children: ReactNode;
 }
 
@@ -20,25 +20,28 @@ interface ErrorBoundaryState {
   message: string;
 }
 
-class SafeSection extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+class SafeSectionBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
     this.state = { hasError: false, message: '' };
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, message: error?.message || 'Lỗi hiển thị giao diện' };
+    return {
+      hasError: true,
+      message: error?.message || 'Lỗi hiển thị thành phần',
+    };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error(`Lỗi tại ${this.props.name}:`, error, info);
+    console.error(`[${this.props.title}]`, error, info);
   }
 
   render() {
     if (this.state.hasError) {
       return (
-        <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs">
-          <strong>Thành phần "{this.props.name}" gặp sự cố:</strong> {this.state.message}
+        <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 text-xs">
+          Thành phần <strong>&quot;{this.props.title}&quot;</strong> gặp sự cố: {this.state.message}
         </div>
       );
     }
@@ -61,51 +64,54 @@ export default function App() {
   const [selectedStudyId, setSelectedStudyId] = useState<string>('OSD-47');
   const [comparedIds, setComparedIds] = useState<string[]>(DEFAULT_COMPARED_IDS);
 
-  const safeFilter: StudyFilter = useMemo(
-    () => ({
+  const filteredStudies = useMemo(() => {
+    const safeFilter: StudyFilter = {
       organism: filter?.organism || 'Mus musculus',
       tissue: filter?.tissue || 'ALL',
       condition: filter?.condition || 'ALL',
       query: filter?.query ?? '',
-    }),
-    [filter]
-  );
-
-  const filteredStudies = useMemo(
-    () => filterStudies(NASA_STUDIES, safeFilter),
-    [safeFilter]
-  );
+    };
+    const exact = filterStudies(NASA_STUDIES, safeFilter);
+    if (exact.length > 0) return exact;
+    return NASA_STUDIES.filter((s) => s.organism === safeFilter.organism);
+  }, [filter]);
 
   const activeStudy = useMemo(() => {
-    const inFiltered = filteredStudies.find((s) => s.id === selectedStudyId);
-    if (inFiltered) return inFiltered;
-    return filteredStudies[0] ?? NASA_STUDIES[0];
+    const found = filteredStudies.find((s) => s.id === selectedStudyId);
+    return found ?? filteredStudies[0];
   }, [filteredStudies, selectedStudyId]);
 
   const effectiveSelectedId = activeStudy?.id ?? '';
 
-  const comparedStudiesForChart = useMemo(() => {
+  const comparedStudiesInGroup = useMemo(() => {
     return comparedIds
       .map((id) => filteredStudies.find((s) => s.id === id))
-      .filter((s): s is (typeof NASA_STUDIES)[number] => Boolean(s));
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
   }, [comparedIds, filteredStudies]);
 
   const handleFilterChange = (nextFilter: StudyFilter) => {
     const normalized: StudyFilter = {
-      organism:
-        !nextFilter?.organism || nextFilter.organism === 'ALL'
-          ? 'Mus musculus'
-          : nextFilter.organism,
+      organism: nextFilter?.organism || 'Mus musculus',
       tissue: nextFilter?.tissue || 'ALL',
       condition: nextFilter?.condition || 'ALL',
       query: nextFilter?.query ?? '',
     };
     setFilter(normalized);
+
     const nextMatched = filterStudies(NASA_STUDIES, normalized);
-    if (nextMatched.length > 0 && !nextMatched.some((s) => s.id === selectedStudyId)) {
-      setSelectedStudyId(nextMatched[0].id);
+    const effectiveList =
+      nextMatched.length > 0
+        ? nextMatched
+        : NASA_STUDIES.filter((s) => s.organism === normalized.organism);
+
+    if (effectiveList.length > 0) {
+      if (!effectiveList.some((s) => s.id === selectedStudyId)) {
+        setSelectedStudyId(effectiveList[0].id);
+      }
+      if (normalized.organism !== filter.organism) {
+        setComparedIds(effectiveList.slice(0, 3).map((s) => s.id));
+      }
     }
-    setComparedIds(nextMatched.slice(0, 3).map((s) => s.id));
   };
 
   const handleReset = () => {
@@ -115,13 +121,11 @@ export default function App() {
   };
 
   const handleSelectStudy = (id: string) => {
-    const existsInAll = NASA_STUDIES.find((s) => s.id === id);
-    if (!existsInAll) return;
-
-    const inCurrent = filteredStudies.some((s) => s.id === id);
-    if (!inCurrent) {
+    const target = NASA_STUDIES.find((s) => s.id === id);
+    if (!target) return;
+    if (!filteredStudies.some((s) => s.id === id)) {
       setFilter({
-        organism: existsInAll.organism,
+        organism: target.organism,
         tissue: 'ALL',
         condition: 'ALL',
         query: '',
@@ -136,14 +140,8 @@ export default function App() {
     );
   };
 
-  const handleAddAllFilteredToCompare = () => {
-    setComparedIds((prev) => {
-      const next = [...prev];
-      for (const s of filteredStudies) {
-        if (!next.includes(s.id)) next.push(s.id);
-      }
-      return next;
-    });
+  const handleAddManyCompare = (ids: string[]) => {
+    setComparedIds((prev) => Array.from(new Set([...prev, ...ids])));
   };
 
   const handleClearCompare = () => {
@@ -152,9 +150,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Top Bar */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
           <a
             href="#top"
             className="inline-flex items-center gap-2 text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
@@ -167,19 +164,19 @@ export default function App() {
             aria-label="Điều hướng chính"
             className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600"
           >
-            <a href="#distribution-charts" className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
+            <a href="#distribution-charts" className="hover:text-slate-950 transition-colors">
               Thống kê phân bố
             </a>
-            <a href="#evidence-map" className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
+            <a href="#evidence-map" className="hover:text-slate-950 transition-colors">
               Đồ thị tri thức
             </a>
-            <a href="#evidence-comparison" className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
+            <a href="#evidence-comparison" className="hover:text-slate-950 transition-colors">
               Đối chiếu
             </a>
-            <a href="#dynamic-impact" className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
+            <a href="#dynamic-impact" className="hover:text-slate-950 transition-colors">
               Biểu đồ động
             </a>
-            <a href="#ai-assistant" className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
+            <a href="#ai-assistant" className="hover:text-slate-950 transition-colors">
               Trợ lý AI
             </a>
           </nav>
@@ -196,7 +193,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Workspace Sub-ribbon */}
       <div id="top" className="bg-white border-b border-slate-200">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -243,94 +239,103 @@ export default function App() {
         </div>
       </div>
 
-      {/* Main Content */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-5 flex flex-col gap-5">
-        {/* Row 1: 1. Corpus Explorer (Left) + 4 Donut Distribution Charts (Right) */}
+        {/* Hàng 1: 1. Corpus Explorer (3 cột) + Thống kê Phân bố Nhóm Nghiên cứu Đang Lọc (9 cột) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           <div className="lg:col-span-3">
-            <SafeSection name="1. Corpus Explorer">
+            <SafeSectionBoundary title="1. Corpus Explorer">
               <CorpusExplorer
-                filter={safeFilter}
+                filter={filter}
+                filters={filter}
                 onFilterChange={handleFilterChange}
+                onChangeFilter={handleFilterChange}
+                allStudies={NASA_STUDIES}
+                studies={filteredStudies}
+                matchedStudies={filteredStudies}
                 matchedCount={filteredStudies.length}
+                selectedStudyId={effectiveSelectedId}
+                onSelectStudy={handleSelectStudy}
+                comparedIds={comparedIds}
+                onToggleCompare={handleToggleCompare}
                 audienceMode={audienceMode}
                 onReset={handleReset}
               />
-            </SafeSection>
+            </SafeSectionBoundary>
           </div>
 
-          <div className="lg:col-span-9">
-            <SafeSection name="Thống kê Phân bố Nhóm Nghiên cứu">
+          <div id="distribution-charts" className="lg:col-span-9">
+            <SafeSectionBoundary title="Thống kê Phân bố">
               <DistributionChartsSection
                 studies={filteredStudies}
+                filteredStudies={filteredStudies}
                 selectedStudyId={effectiveSelectedId}
                 onSelectStudy={handleSelectStudy}
+                audienceMode={audienceMode}
               />
-            </SafeSection>
+            </SafeSectionBoundary>
           </div>
         </div>
 
-        {/* Row 2 & 3: Left 8 cols (Evidence Map + Evidence Comparison) | Right 4 cols (Evidence Trace + AI Assistant) */}
+        {/* Hàng 2 & 3: Cột trái (Đồ thị nghiên cứu + Bảng Đối chiếu) | Cột phải (Nghiên cứu gốc + AI Research Assistant) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <div className="lg:col-span-8 flex flex-col gap-5">
-            <SafeSection name="Đồ thị nghiên cứu">
+            <SafeSectionBoundary title="Đồ thị nghiên cứu">
               <EvidenceMap
                 studies={filteredStudies}
-                filter={safeFilter}
+                filter={filter}
                 selectedStudyId={effectiveSelectedId}
                 onSelectStudy={handleSelectStudy}
                 audienceMode={audienceMode}
                 onResetFilters={handleReset}
               />
-            </SafeSection>
+            </SafeSectionBoundary>
 
-            <SafeSection name="Đối chiếu nghiên cứu đã chọn">
+            <SafeSectionBoundary title="Đối chiếu nghiên cứu đã chọn">
               <EvidenceComparison
                 studies={filteredStudies}
                 comparedIds={comparedIds}
                 selectedStudyId={effectiveSelectedId}
                 onSelectStudy={handleSelectStudy}
                 onToggleCompare={handleToggleCompare}
-                onAddAllCompare={handleAddAllFilteredToCompare}
-                onClearCompare={handleClearCompare}
+                onAddMany={handleAddManyCompare}
+                onClearAll={handleClearCompare}
                 audienceMode={audienceMode}
               />
-            </SafeSection>
+            </SafeSectionBoundary>
           </div>
 
           <div className="lg:col-span-4 flex flex-col gap-5">
-            <SafeSection name="Nghiên cứu gốc">
+            <SafeSectionBoundary title="Nghiên cứu gốc">
               <EvidenceTrace
                 study={activeStudy}
                 audienceMode={audienceMode}
                 isCompared={comparedIds.includes(effectiveSelectedId)}
                 onToggleCompare={handleToggleCompare}
               />
-            </SafeSection>
+            </SafeSectionBoundary>
 
-            <SafeSection name="4. AI Research Assistant">
+            <SafeSectionBoundary title="4. AI Research Assistant">
               <AiAssistant
                 studies={filteredStudies}
                 activeStudy={activeStudy}
                 audienceMode={audienceMode}
                 onSelectStudy={handleSelectStudy}
               />
-            </SafeSection>
+            </SafeSectionBoundary>
           </div>
         </div>
 
-        {/* Row 4: Full-width Dynamic Result & Impact Visualization */}
-        <SafeSection name="Biểu đồ Động Kết quả Thí nghiệm">
+        {/* Hàng 4: Biểu đồ Động đồng bộ theo đúng danh sách nghiên cứu đang đối chiếu */}
+        <SafeSectionBoundary title="Biểu đồ Động">
           <DynamicImpactSection
-            studies={comparedStudiesForChart}
+            studies={comparedStudiesInGroup}
             selectedStudy={activeStudy}
             onSelectStudy={handleSelectStudy}
             audienceMode={audienceMode}
           />
-        </SafeSection>
+        </SafeSectionBoundary>
       </main>
 
-      {/* Footer */}
       <footer className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 pb-8 pt-2 text-center">
         <p className="text-xs font-medium text-slate-400">
           Nhóm 7 - SAE1 - K71
